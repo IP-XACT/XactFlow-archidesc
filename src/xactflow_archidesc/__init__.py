@@ -1,4 +1,4 @@
-__version__ = "0.3.1"
+__version__ = "0.4.0"
 
 import runpy
 import sys
@@ -19,9 +19,13 @@ class ArchiDescImporter(Importer):
 
     Both are regenerated from the script on every run, so they replace a document with the same
     VLNV already in the library, e.g. the previous output scanned from a --lib folder.
+
+    import_() writes no file. The XactFlow CLI writes both documents to --output with the
+    "component" and "design" exporters, named in default_exporters, unless --no-xml is given.
     """
 
     name = "archidesc"
+    default_exporters = ("component", "design")
 
     def import_(self, source_path: Path, library: Library, **options: object) -> None:
         if options:

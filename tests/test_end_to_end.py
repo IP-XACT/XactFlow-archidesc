@@ -1,19 +1,22 @@
 """The full flow on the worked example: run the script through the importer into a library,
 link the result against it, export the design and the component containing it to IP-XACT files,
-and read them back."""
+and read them back. Then the same through the xactflow CLI."""
 
 from dataclasses import fields, is_dataclass
 from pathlib import Path
 from xml.etree.ElementTree import canonicalize
 
 import ipxact
+import pytest
 from xactflow import Library, link
+from xactflow.cli import main
 from xactflow_component import ComponentExporter
 from xactflow_design import DesignExporter
 
 from xactflow_archidesc import ArchiDescImporter
 
 SCRIPT = Path(__file__).parent / "fixtures" / "soc.py"
+OUTPUTS = ["example.org_soc_example.component_0.1.xml", "example.org_soc_example.design_0.1.xml"]
 
 
 def _canonical(value):
@@ -63,3 +66,11 @@ def test_worked_example_imports_links_exports_and_reads_back(tmp_path):
     for document in (design, component):
         path = tmp_path / f"example.org_soc_{document.vlnv.name}_0.1.xml"
         assert _canonical(ipxact.parse_file(path)) == _canonical(document)
+
+
+@pytest.mark.parametrize("extra, written", [([], OUTPUTS), (["--no-xml"], [])])
+def test_cli_writes_the_component_and_the_design_unless_no_xml(tmp_path, extra, written):
+    argv = ["archidesc", str(SCRIPT), "--lib", str(SCRIPT.parent / "library"), "--output", str(tmp_path)]
+
+    assert main(argv + extra) == 0
+    assert sorted(path.name for path in tmp_path.iterdir()) == written

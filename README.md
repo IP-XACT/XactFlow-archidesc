@@ -23,8 +23,11 @@ The differences known today are listed in [Known limitations](#known-limitations
 pip install xactflow-archidesc
 ```
 
-For local development, `requirements-dev.txt` overrides `ipxact-compiler`, `xactflow` and
-`xactflow-design` to local installations. It can be modified to adapt the paths or to keep any
+This also installs the `xactflow-component` and `xactflow-design` exporters, which write the
+component and the design as IP-XACT XML.
+
+For local development, `requirements-dev.txt` overrides `ipxact-compiler`, `xactflow`,
+`xactflow-component` and `xactflow-design` to local installations. It can be modified to adapt the paths or to keep any
 of them on PyPI.
 
 ```bash
@@ -93,9 +96,9 @@ Each call checks its arguments right away, so a mistake is reported on the line 
 All the details are in [the format description](doc/python-design-description.md#the-design-object).
 
 Once installed, the importer registers itself under the `xactflow.importers` entry point group
-as `archidesc`, so it runs as a XactFlow CLI command. With `xactflow-design` or
-`xactflow-component` installed too, `--then` hands the library holding the design and the
-component straight to that exporter. `--lib` adds IP-XACT folders to that library, for an
+as `archidesc`, so it runs as a XactFlow CLI command. One run writes both the component and
+the design to `--output` (the current folder by default), with the `component` and `design`
+exporters. `--lib` adds IP-XACT folders to the library the importer adds them to, for an
 exporter that needs the instantiated components. To try it on the example of this repo,
 create a virtual environment and install the package in it first. The `xactflow` command only
 exists inside that environment, so activate it again in each new terminal:
@@ -103,15 +106,27 @@ exists inside that environment, so activate it again in each new terminal:
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-xactflow archidesc tests/fixtures/soc.py --lib tests/fixtures/library --then design --output out/
+xactflow archidesc tests/fixtures/soc.py --lib tests/fixtures/library --output out/
 ```
 
-This writes `out/example.org_soc_example.design_0.1.xml`, named after the design's VLNV;
-`--then component` writes the component, `out/example.org_soc_example.component_0.1.xml`. Both
-are regenerated on every run: if `out/` is also given with `--lib`, the new documents replace
-the ones read from there instead of being reported as duplicate VLNVs.
+This writes `out/example.org_soc_example.component_0.1.xml` and
+`out/example.org_soc_example.design_0.1.xml`, named after their VLNVs. Both are regenerated on
+every run: if `out/` is also given with `--lib`, the new documents replace the ones read from
+there instead of being reported as duplicate VLNVs.
 
-Or as a library, for example to link the design first:
+`--then <exporter>` then hands the same library to another installed exporter, for example a
+generator of the SoC's RTL wrapper, which writes its files next to the XML in `--output`.
+`--then-option KEY=VALUE` gives it options. `--no-xml` skips the component and design XML;
+`--then` still runs, and with neither the command only runs the script and reports what it
+built:
+
+```bash
+xactflow archidesc tests/fixtures/soc.py --lib tests/fixtures/library --then <exporter> --output out/
+xactflow archidesc tests/fixtures/soc.py --lib tests/fixtures/library --no-xml
+```
+
+Or as a library, for example to link the design first. `import_()` itself writes no file, so
+the exporters are called explicitly:
 
 ```python
 from pathlib import Path
@@ -192,7 +207,8 @@ mypy src
 
 The tests use a small IP library in `tests/fixtures/library`. `tests/test_end_to_end.py` runs
 the example script through the importer, links the result, exports it with
-`xactflow-design` and reads the file back. `mypy src` checks the type hints, since the
+`xactflow-component` and `xactflow-design` and reads the files back, then runs it through the
+`xactflow` CLI. `mypy src` checks the type hints, since the
 package ships `py.typed`. CI runs both.
 
 ## License

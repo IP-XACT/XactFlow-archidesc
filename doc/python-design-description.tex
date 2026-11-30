@@ -458,6 +458,8 @@ does, after running the script, see below.
 
 \begin{lstlisting}[style=pyblock, caption={The \texttt{Importer} entry point.}]
 class ArchiDescImporter(xactflow.Importer):
+    default_exporters = ("component", "design")
+
     def import_(self, source: Path, library: xactflow.Library, **options) -> None: ...
 \end{lstlisting}
 
@@ -472,6 +474,11 @@ e.g.\ its previous output scanned from a \code{-{}-lib} folder. The script still
 its own \code{Design} on its own \code{Library}: \code{library} is where the results go,
 and where an exporter run after the importer looks up the components the design
 instantiates.
+
+\code{import\_} writes no file. \code{default\_exporters} tells the XactFlow CLI to write
+both documents to \code{-{}-output} with the \code{component} and \code{design} exporters
+once the script has run, so one \code{xactflow archidesc script.py -{}-output DIR} gives
+the component and the design XML; \code{-{}-no-xml} skips them.
 
 \section{Worked example}
 

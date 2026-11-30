@@ -345,6 +345,8 @@ running the script, see below.
 
 ```python
 class ArchiDescImporter(xactflow.Importer):
+    default_exporters = ("component", "design")
+
     def import_(self, source: Path, library: xactflow.Library, **options) -> None: ...
 ```
 
@@ -358,6 +360,11 @@ with the same VLNVs already in `library`, e.g. its previous output scanned from 
 folder. The script still builds its own `Design` on its own `Library`: `library` is where
 the results go, and where an exporter run after the importer looks up the components the
 design instantiates.
+
+`import_` writes no file. `default_exporters` tells the XactFlow CLI to write both
+documents to `--output` with the `component` and `design` exporters once the script has
+run, so one `xactflow archidesc script.py --output DIR` gives the component and the design
+XML; `--no-xml` skips them.
 
 ## Worked example
 
