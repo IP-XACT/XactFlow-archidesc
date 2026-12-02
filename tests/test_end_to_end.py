@@ -74,3 +74,24 @@ def test_cli_writes_the_component_and_the_design_unless_no_xml(tmp_path, extra, 
 
     assert main(argv + extra) == 0
     assert sorted(path.name for path in tmp_path.iterdir()) == written
+
+
+def test_cli_writes_nothing_when_the_design_does_not_link(tmp_path, capsys):
+    # Two ports that both require: Design.connect does not compare transactional ports, link() does.
+    script = tmp_path / "top.py"
+    script.write_text(
+        "from xactflow import Library\n"
+        "from xactflow_archidesc import Design\n"
+        f"design = Design('example.org:soc:top:1.0', Library.scan({str(SCRIPT.parent / 'library')!r}))\n"
+        "a = design.add_ip('a', 'example.org:ip:bridge:1.0')\n"
+        "b = design.add_ip('b', 'example.org:ip:bridge:1.0')\n"
+        "design.connect(a.tlm_req, b.tlm_req)\n"
+    )
+    output = tmp_path / "out"
+    argv = ["archidesc", str(script), "--lib", str(SCRIPT.parent / "library"), "--output", str(output)]
+
+    assert main(argv) == 1
+    assert list(output.glob("*")) == []
+    printed = capsys.readouterr()
+    assert "[SCR 6.22]" in printed.out + printed.err
+    assert "not exporting" in printed.err

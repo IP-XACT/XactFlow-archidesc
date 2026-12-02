@@ -1,11 +1,11 @@
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 
 import runpy
 import sys
 from pathlib import Path
 from typing import Set
 
-from xactflow import Importer, Library
+from xactflow import Importer, Library, link
 
 from .design import BusInterfaceRef, Design, IPInstance, PortRef
 
@@ -19,6 +19,11 @@ class ArchiDescImporter(Importer):
 
     Both are regenerated from the script on every run, so they replace a document with the same
     VLNV already in the library, e.g. the previous output scanned from a --lib folder.
+
+    The design is then linked against the library and the component, and the findings of the
+    link are added to the library's diagnostics, like those of the library itself. A design
+    that does not link is not an exception: its errors are reported there, and the XactFlow
+    CLI exports nothing when the library reports an error.
 
     import_() writes no file. The XactFlow CLI writes both documents to --output with the
     "component" and "design" exporters, named in default_exporters, unless --no-xml is given.
@@ -50,8 +55,16 @@ class ArchiDescImporter(Importer):
             raise ValueError(
                 f"{source_path}: 'design' must be a xactflow_archidesc.Design, got {kind.__module__}.{kind.__qualname__}"
             )
-        for document in (design.build_component(), design.build()):
+        component, design_document = design.build_component(), design.build()
+        for document in (component, design_document):
             library.add(document, source_path, replace=True, target=True)
+        # The component built from the script is given to link(), so the top level resolves
+        # against it rather than against a component the library would find, e.g. a stale one
+        # read from --lib. link() runs again the single-doc checks add() ran, whose findings
+        # are already in the diagnostics: they are not reported twice.
+        for diagnostic in link(design_document, library, component=component).diagnostics:
+            if diagnostic not in library.diagnostics:
+                library.diagnostics.append(diagnostic)
 
 
 def _forget_modules_from(folder: Path, modules_before: Set[str]) -> None:

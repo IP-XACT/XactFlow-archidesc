@@ -9,8 +9,8 @@ outside) into an `ipxact.Design` and the `ipxact.Component` containing it, built
 IP-XACT `design` files are not made to be handwritten. With this package, a short script lists
 the IP instances, the bus connections between them, any direct signal connections, and the
 top-level ports and bus interfaces. The importer runs the script and adds the `Design` and the
-`Component` containing it to a XactFlow `Library` as targets, for an exporter to write;
-XactFlow's `link()` can check the design against the IP-XACT rules.
+`Component` containing it to a XactFlow `Library` as targets, for an exporter to write. It
+then links the design with XactFlow's `link()`, which checks it against the IP-XACT rules.
 
 The full description of the format is in
 [`doc/python-design-description.md`](doc/python-design-description.md). It describes the tool
@@ -114,6 +114,11 @@ This writes `out/example.org_soc_example.component_0.1.xml` and
 every run: if `out/` is also given with `--lib`, the new documents replace the ones read from
 there instead of being reported as duplicate VLNVs.
 
+The design is linked before anything is written, so `--lib` has to give the components it
+instantiates. Every call of the script is checked when it runs, but some IP-XACT rules are
+only checked by the link, two transactional ports connected together, for example. A link
+error is printed with the other errors of the library, and then nothing is exported.
+
 `--then <exporter>` then hands the same library to another installed exporter, for example a
 generator of the SoC's RTL wrapper, which writes its files next to the XML in `--output`.
 `--then-option KEY=VALUE` gives it options. `--no-xml` skips the component and design XML;
@@ -125,24 +130,25 @@ xactflow archidesc tests/fixtures/soc.py --lib tests/fixtures/library --then <ex
 xactflow archidesc tests/fixtures/soc.py --lib tests/fixtures/library --no-xml
 ```
 
-Or as a library, for example to link the design first. `import_()` itself writes no file, so
-the exporters are called explicitly:
+Or as a library. `import_()` links the design too, and adds what the link finds to
+`library.diagnostics` rather than raising. It writes no file, so the caller checks for errors
+and then calls the exporters:
 
 ```python
 from pathlib import Path
 
-import ipxact
-from xactflow import Library, link
+from xactflow import Library, Severity
 from xactflow_archidesc import ArchiDescImporter
 from xactflow_component import ComponentExporter
 from xactflow_design import DesignExporter
 
 library = Library.scan("ip")
 ArchiDescImporter().import_(Path("soc.py"), library)
-[design] = library.targets(ipxact.Design)
-linked = link(design, library)    # finds the component containing the design in the library
-DesignExporter().export(library, Path("out"))
-ComponentExporter().export(library, Path("out"))
+for diagnostic in library.diagnostics:
+    print(diagnostic)
+if all(diagnostic.severity is not Severity.ERROR for diagnostic in library.diagnostics):
+    DesignExporter().export(library, Path("out"))
+    ComponentExporter().export(library, Path("out"))
 ```
 
 The script runs like `python soc.py` would: a helper module next to it can be imported, and a
@@ -208,8 +214,8 @@ mypy src
 The tests use a small IP library in `tests/fixtures/library`. `tests/test_end_to_end.py` runs
 the example script through the importer, links the result, exports it with
 `xactflow-component` and `xactflow-design` and reads the files back, then runs it through the
-`xactflow` CLI. `mypy src` checks the type hints, since the
-package ships `py.typed`. CI runs both.
+`xactflow` CLI, which also has to write nothing for a design that does not link. `mypy src`
+checks the type hints, since the package ships `py.typed`. CI runs both.
 
 ## License
 

@@ -1,10 +1,11 @@
+import dataclasses
 import sys
 from pathlib import Path
 from typing import Optional
 
 import ipxact
 import pytest
-from xactflow import Library, discover_importers
+from xactflow import SCR, Diagnostic, Library, Severity, discover_importers
 
 from xactflow_archidesc import ArchiDescImporter
 
@@ -21,6 +22,17 @@ ic = design.add_ip("ic", "example.org:ip:interconnect:1.0")
 debug = design.add_ip("debug", "example.org:ip:debug_module:1.0")
 design.connect_bus(cpu, ic)
 design.connect(debug.debug_req_o, cpu.debug_req_i)
+"""
+
+# Two ports that both require: Design.connect does not compare transactional ports, link() does.
+BROKEN_SCRIPT = f"""
+from xactflow import Library
+from xactflow_archidesc import Design
+
+design = Design("example.org:soc:top:1.0", Library.scan({str(LIBRARY)!r}))
+a = design.add_ip("a", "example.org:ip:bridge:1.0")
+b = design.add_ip("b", "example.org:ip:bridge:1.0")
+design.connect(a.tlm_req, b.tlm_req)
 """
 
 
@@ -76,15 +88,65 @@ def test_import_leaves_the_documents_already_in_the_library_as_they_are(tmp_path
 def test_import_replaces_the_previous_output_of_the_script(tmp_path):
     script = tmp_path / "top.py"
     script.write_text(SCRIPT)
-    library = Library()
+    library = Library.scan(LIBRARY)
+    looked_up = list(library.documents())
     for kind, name in ((ipxact.Component, "top.component"), (ipxact.Design, "top.design")):
         library.add(kind(vlnv=ipxact.VLNV("example.org", "soc", name, "1.0")), tmp_path / f"{name}.xml")
 
     design = _import(script, library)
 
     assert design.component_instances
-    assert list(library.documents()) == list(library.targets())
+    assert list(library.documents()) == looked_up + list(library.targets())
     assert library.diagnostics == []
+
+
+def test_import_reports_a_finding_of_both_add_and_link_once(tmp_path, monkeypatch):
+    # Library.add and link() both run the single-doc checks on the design.
+    finding = Diagnostic("a single-doc finding", Severity.WARNING, "example.org:soc:top.design:1.0")
+    checks = SCR.run_single_doc_checks
+    monkeypatch.setattr(
+        SCR,
+        "run_single_doc_checks",
+        lambda document: checks(document) + ([finding] if isinstance(document, ipxact.Design) else []),
+    )
+    script = tmp_path / "top.py"
+    script.write_text(SCRIPT)
+    library = Library.scan(LIBRARY)
+
+    _import(script, library)
+
+    assert library.diagnostics == [finding]
+
+
+def test_import_links_the_design_with_the_component_built_from_the_script(tmp_path):
+    # Another component of the library instantiating the same design, e.g. an older output of
+    # the script under another name, without the top-level port added since: the library alone
+    # could not tell which one contains the design.
+    script = tmp_path / "top.py"
+    script.write_text(SCRIPT)
+    library = Library.scan(LIBRARY)
+    _import(script, library)
+    [component] = library.targets(ipxact.Component)
+    stale = dataclasses.replace(component, vlnv=ipxact.VLNV("example.org", "soc", "old_top.component", "1.0"))
+    library.add(stale, tmp_path / "old_top.component.xml")
+    script.write_text(SCRIPT + 'design.add_port("inout", "jtag_io", connect=debug.jtag_io)\n')
+
+    _import(script, library)
+
+    assert library.diagnostics == []
+
+
+def test_import_reports_the_errors_of_the_link_without_raising(tmp_path):
+    script = tmp_path / "top.py"
+    script.write_text(BROKEN_SCRIPT)
+    library = Library.scan(LIBRARY)
+
+    _import(script, library)
+
+    [error] = library.diagnostics
+    assert error.severity is Severity.ERROR
+    assert error.rule_id == "SCR 6.22"
+    assert "both have initiative requires" in error.message
 
 
 @pytest.mark.parametrize(

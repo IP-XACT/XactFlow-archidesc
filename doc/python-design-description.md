@@ -361,6 +361,13 @@ folder. The script still builds its own `Design` on its own `Library`: `library`
 the results go, and where an exporter run after the importer looks up the components the
 design instantiates.
 
+It then links the design against `library`, giving `link()` the component it has just built
+as the one containing the design (`link(design, library, component=component)`), so a stale
+component read from `--lib` is never used instead. The findings of the link are added to
+`library.diagnostics`, except those already there: `link()` runs again the single-document
+checks that `library.add()` ran. A design that does not link raises nothing, its errors are
+reported there with the others, and the XactFlow CLI exports nothing when there is one.
+
 `import_` writes no file. `default_exporters` tells the XactFlow CLI to write both
 documents to `--output` with the `component` and `design` exporters once the script has
 run, so one `xactflow archidesc script.py --output DIR` gives the component and the design
@@ -408,8 +415,8 @@ design exactly as it would a hand-written or hand-exported one, top-level ports 
 all in this one script, with no separate importer step needed. Running the same script
 through `ArchiDescImporter` instead (letting the CLI or another tool drive it) does the
 same `build_component()` and `build()` calls automatically and adds both results to the
-library it is given; linking is then up to whatever exporter reads that library, not shown
-here.
+library it is given, then links the design against that library, as described in [How the
+importer runs a script](#how-the-importer-runs-a-script).
 
 ## Requirement on imported components
 

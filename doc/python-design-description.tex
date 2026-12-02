@@ -455,6 +455,7 @@ Scripts don't call \code{build()} or \code{build\_component()} themselves. The i
 does, after running the script, see below.
 
 \section{How the importer runs a script}
+\label{sec:importer}
 
 \begin{lstlisting}[style=pyblock, caption={The \texttt{Importer} entry point.}]
 class ArchiDescImporter(xactflow.Importer):
@@ -474,6 +475,14 @@ e.g.\ its previous output scanned from a \code{-{}-lib} folder. The script still
 its own \code{Design} on its own \code{Library}: \code{library} is where the results go,
 and where an exporter run after the importer looks up the components the design
 instantiates.
+
+It then links the design against \code{library}, giving \code{link()} the component it
+has just built as the one containing the design (\code{link(design, library,
+component=component)}), so a stale component read from \code{-{}-lib} is never used
+instead. The findings of the link are added to \code{library.diagnostics}, except those
+already there: \code{link()} runs again the single-document checks that
+\code{library.add()} ran. A design that does not link raises nothing, its errors are
+reported there with the others, and the XactFlow CLI exports nothing when there is one.
 
 \code{import\_} writes no file. \code{default\_exporters} tells the XactFlow CLI to write
 both documents to \code{-{}-output} with the \code{component} and \code{design} exporters
@@ -524,8 +533,8 @@ would a hand-written or hand-exported one, top-level ports included, all in this
 script, with no separate importer step needed. Running the same script through
 \code{ArchiDescImporter} instead (letting the CLI or another tool drive it) does the same
 \code{build\_component()} and \code{build()} calls automatically and adds both results to
-the library it is given; linking is then up to whatever exporter reads that library, not
-shown here.
+the library it is given, then links the design against that library, as described in
+Section~\ref{sec:importer}.
 
 \section{Requirement on imported components}
 \label{sec:relationship-sv}
