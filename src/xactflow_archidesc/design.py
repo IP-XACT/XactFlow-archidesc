@@ -12,7 +12,7 @@ from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple, T
 from xml.sax.saxutils import quoteattr
 
 import ipxact
-from xactflow import Library
+from xactflow import ExpressionError, Library, evaluate, parameter_resolver
 
 # Namespace of the vendor extensions this importer writes.
 XACTFLOW_NAMESPACE = "https://github.com/IP-XACT/XactFlow"
@@ -122,13 +122,37 @@ class IPInstance:
 # no instance is a top-level port or bus interface, of the component containing the design.
 
 
+# A bit selection of a port, (left, right) as IP-XACT expression text: [7:0] is ("7", "0"),
+# a single bit [5] is ("5", "5").
+_Select = Tuple[str, str]
+
+
 @dataclass(frozen=True)
 class PortRef:
-    """One port of one component instance, or a top-level port, used by Design.connect()."""
+    """One port of one component instance, or a top-level port, used by Design.connect() and
+    Design.tie(). Indexing it selects some of its bits, as SystemVerilog writes them:
+    `cpu.irq_i[3:0]`, `cpu.irq_i[5]`, or with expressions `cpu.irq_i["W-1":0]`."""
 
     instance: Optional[IPInstance]
     name: str
     port: ipxact.Port = field(compare=False, repr=False)
+    select: Optional[_Select] = None
+
+    def __getitem__(self, key: object) -> PortRef:
+        where = f"{_path(self)}[...]"
+        if self.select is not None:
+            raise TypeError(f"{_path(self)}{_bits(self)}: bits are already selected, select them in one go")
+        if isinstance(key, slice):
+            if key.step is not None or key.start is None or key.stop is None:
+                raise TypeError(f"{where}: select bits as [left:right] or [bit], got {key!r}")
+            bounds = (_bound(key.start, where), _bound(key.stop, where))
+        else:
+            bit = _bound(key, where)
+            bounds = (bit, bit)
+        problem = _select_problem(self.port, bounds)
+        if problem is not None:
+            raise ValueError(f"{_path(self)}[{_bits_text(bounds)}]: {problem}")
+        return replace(self, select=bounds)
 
 
 @dataclass(frozen=True)
@@ -138,6 +162,84 @@ class BusInterfaceRef:
     instance: Optional[IPInstance]
     name: str
     bus_interface: ipxact.BusInterface = field(compare=False, repr=False)
+
+
+def _bound(value: object, where: str) -> str:
+    """One bound of a bit selection, a whole number or an expression string, as text."""
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise TypeError(f"{where}: a bit must be an int or an expression string, got {type(value).__name__}: {value!r}")
+    if isinstance(value, int) and value < 0:
+        raise ValueError(f"{where}: a bit must not be negative, got: {value}")
+    if isinstance(value, str) and not value.strip():
+        raise ValueError(f"{where}: a bit must not be an empty expression")
+    return str(value).strip()
+
+
+def _number(text: str) -> Optional[int]:
+    """The value of a plain decimal number, or None for an expression."""
+    return int(text) if text.isdigit() else None
+
+
+def _bits_text(select: _Select) -> str:
+    return select[0] if select[0] == select[1] else f"{select[0]}:{select[1]}"
+
+
+def _bits(ref: PortRef) -> str:
+    """"[7:0]" or "[5]" for a selection, "" for a whole port."""
+    return f"[{_bits_text(ref.select)}]" if ref.select is not None else ""
+
+
+def _select_problem(port: ipxact.Port, select: _Select) -> Optional[str]:
+    """Why bits select cannot be selected from port, or None if they can. The bounds are checked
+    against the port's when both are plain numbers."""
+    if port.wire is None:
+        return "only a wire port's bits can be selected"
+    if not port.wire.vectors:
+        return "is a single bit: connect it whole"
+    if len(port.wire.vectors) > 1:
+        return "has more than one vector, from which a selection is not supported"
+    vector = port.wire.vectors[0]
+    numbers = [_number(text) for text in (str(vector.left.value), str(vector.right.value), *select)]
+    known = [number for number in numbers if number is not None]
+    if len(known) < len(numbers):
+        return None
+    declared_left, declared_right, left, right = known
+    if not all(min(declared_left, declared_right) <= bit <= max(declared_left, declared_right) for bit in (left, right)):
+        return f"the port is [{declared_left}:{declared_right}]"
+    if left != right and (left > right) != (declared_left > declared_right):
+        return f"the port is [{declared_left}:{declared_right}], so the bounds go the other way: [{right}:{left}]"
+    return None
+
+
+def _overlap(a: Optional[_Select], b: Optional[_Select]) -> bool:
+    """Whether two selections of one port may share a bit: always for a whole port; for two with
+    plain-number bounds when their ranges meet; for others only when written the same way."""
+    if a is None or b is None:
+        return True
+    numbers_a, numbers_b = [_number(t) for t in a], [_number(t) for t in b]
+    if None in numbers_a or None in numbers_b:
+        return a == b
+    low_a, high_a = sorted(n for n in numbers_a if n is not None)
+    low_b, high_b = sorted(n for n in numbers_b if n is not None)
+    return max(low_a, low_b) <= min(high_a, high_b)
+
+
+def _whole(ref: PortRef) -> PortRef:
+    return replace(ref, select=None)
+
+
+def _part_select(ref: PortRef) -> Optional[ipxact.PartSelect]:
+    if ref.select is None:
+        return None
+    left, right = ref.select
+    return ipxact.PartSelect(range=ipxact.Range(left=ipxact.Expression(left), right=ipxact.Expression(right)))
+
+
+def _name_part(ref: PortRef) -> str:
+    """How a port is written in an automatic connection name: "cpu_irq_i", with "_7_0" or "_5"
+    added for a selection of plain-number bits."""
+    bits = "" if ref.select is None else "_".join(dict.fromkeys(ref.select))
+    return _path(ref, "_") + (f"_{bits}" if bits and all(_number(t) is not None for t in ref.select or ()) else "")
 
 
 def _path(ref: Union[PortRef, BusInterfaceRef], separator: str = ".") -> str:
@@ -164,7 +266,7 @@ def _top_level(ref: Union[PortRef, BusInterfaceRef]) -> str:
 
 def _describe(ref: PortRef) -> str:
     detail = ref.port.wire.direction.value if ref.port.wire is not None else _port_kind(ref)
-    return f"{_path(ref)} ({_top_level(ref)}{detail})"
+    return f"{_path(ref)}{_bits(ref)} ({_top_level(ref)}{detail})"
 
 
 def _inside_direction(ref: PortRef) -> Optional[ipxact.Direction]:
@@ -182,7 +284,7 @@ def _port_problem(source: PortRef, target: PortRef) -> Optional[str]:
     connected as they are. A top-level port is checked by its direction seen from inside, so it
     connects to an instance port of the same direction.
     """
-    if source == target:
+    if _whole(source) == _whole(target):
         return "cannot connect a port to itself"
     if source.instance is None and target.instance is None:
         return "cannot connect two top-level ports"
@@ -199,6 +301,16 @@ def _port_problem(source: PortRef, target: PortRef) -> Optional[str]:
             return "a top-level port needs an instance port of the same direction, or an 'inout' one"
         return "needs one 'in' and one 'out' port, or an 'inout' one"
     return None
+
+
+def _internal(ref: PortRef) -> ipxact.InternalPortReference:
+    return ipxact.InternalPortReference(
+        component_instance_ref=_instance(ref).name, port_ref=ref.name, part_select=_part_select(ref)
+    )
+
+
+def _external(ref: PortRef) -> ipxact.ExternalPortReference:
+    return ipxact.ExternalPortReference(port_ref=ref.name, part_select=_part_select(ref))
 
 
 def _qualified(port: ipxact.Port, flag: str) -> bool:
@@ -364,12 +476,26 @@ def _mode_element(mode: ipxact.InterfaceMode, group: object, where: str) -> Tupl
     return attribute, element(group=_check_type(group, str, f"{where}: group"))
 
 
-def _exposed(top: BusInterfaceRef, internal: BusInterfaceRef, where: str) -> Tuple[List[ipxact.AbstractionType], List[ipxact.Port]]:
+def _exposed(
+    top: BusInterfaceRef,
+    internal: BusInterfaceRef,
+    where: str,
+    port_names: Dict[str, str],
+    values: Dict[str, ipxact.Expression],
+) -> Tuple[List[ipxact.AbstractionType], List[ipxact.Port]]:
     """What a top-level bus interface takes from the internal one it connects to: its abstraction
-    types, and a top-level port for each port they map, named <bus>_<logical port> and copied from
-    the internal port.
+    types, and a top-level port for each port they map, copied from the internal port and named
+    port_names[<logical port>], or else <bus>_<logical port>. Its widths are worked out with the
+    internal instance's parameter values, its overrides `values` in place, see _sized().
     """
     component = _instance(internal).component
+    mapped = {m.logical_port for t in internal.bus_interface.abstraction_types for m in t.port_maps}
+    unknown = [logical for logical in port_names if logical not in mapped]
+    if unknown:
+        raise ValueError(
+            f"{where}: port_names names logical port(s) {', '.join(map(repr, unknown))}, which "
+            f"{_path(internal)} does not map (it maps: {', '.join(sorted(mapped)) or 'none'})"
+        )
     internal_ports = component.model.ports if component.model is not None else []
     abstraction_types = copy.deepcopy(internal.bus_interface.abstraction_types)
     sources: Dict[str, str] = {}  # top-level port name -> internal port it copies
@@ -383,7 +509,7 @@ def _exposed(top: BusInterfaceRef, internal: BusInterfaceRef, where: str) -> Tup
                     f"{where}: {_path(internal)} maps logical port {port_map.logical_port!r} to part of "
                     f"port {port_map.physical_port!r}, which cannot be copied to a top-level port"
                 )
-            name = f"{top.name}_{port_map.logical_port}"
+            name = port_names.get(port_map.logical_port, f"{top.name}_{port_map.logical_port}")
             source = sources.setdefault(name, port_map.physical_port)
             if source != port_map.physical_port:
                 raise ValueError(
@@ -392,10 +518,60 @@ def _exposed(top: BusInterfaceRef, internal: BusInterfaceRef, where: str) -> Tup
                 )
             port_map.physical_port = name
     ports = [
-        replace(copy.deepcopy(_find(internal_ports, source, repr(_instance(internal)), "port")), name=name)
+        _sized(replace(copy.deepcopy(_find(internal_ports, source, repr(_instance(internal)), "port")), name=name), component, values)
         for name, source in sources.items()
     ]
     return abstraction_types, ports
+
+
+def _sized(port: ipxact.Port, component: ipxact.Component, values: Dict[str, ipxact.Expression]) -> ipxact.Port:
+    """port, a copy of a port of component, with the bounds of its vectors and arrays worked
+    out as numbers, with the instance's parameter values `values` (configurableElementValues, by
+    parameterId) in place of the defaults: `[ADDR_WIDTH-1:0]` becomes `[47:0]` for ADDR_WIDTH
+    48. Written as they were, they would refer to parameters of the internal component, which
+    the component containing the design does not have. A bound that cannot be worked out is
+    left as written."""
+    vectors = port.wire.vectors if port.wire is not None else port.structured.vectors if port.structured is not None else []
+    if not vectors and not port.arrays:
+        return port
+    parameters = [
+        replace(parameter, value=values[parameter.parameter_id])
+        if parameter.parameter_id is not None and parameter.parameter_id in values
+        else parameter
+        for parameter in component.parameters
+    ]
+    resolve = parameter_resolver(parameters)
+
+    def number(expression: ipxact.Expression) -> ipxact.Expression:
+        try:
+            value = evaluate(expression, resolve)
+        except ExpressionError:
+            return expression
+        if isinstance(value, bool) or not isinstance(value, int):
+            return expression
+        return ipxact.Expression(str(value))
+
+    for vector in vectors:
+        vector.left, vector.right = number(vector.left), number(vector.right)
+    for array in port.arrays:
+        array.left, array.right = number(array.left), number(array.right)
+    return port
+
+
+def _port_names(value: object, what: str) -> Dict[str, str]:
+    """add_bus()'s port_names: {logical port: top-level port name}, each name valid and used once."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise TypeError(f"{what} must be a dict of logical port to port name, got {type(value).__name__}: {value!r}")
+    names: Dict[str, str] = {}
+    for logical, name in value.items():
+        _check_type(logical, str, f"{what}: logical port")
+        names[logical] = _check_name(name, f"{what}[{logical!r}]")
+    repeated = sorted({name for name in names.values() if list(names.values()).count(name) > 1})
+    if repeated:
+        raise ValueError(f"{what} gives the name(s) {', '.join(map(repr, repeated))} to more than one logical port")
+    return names
 
 
 def _parse_vlnv(value: object, what: str) -> ipxact.VLNV:
@@ -482,14 +658,17 @@ class Design:
         # The top-level ports, each with the call that added it, and the top-level bus interfaces.
         self._ports: Dict[str, Tuple[ipxact.Port, str]] = {}
         self._buses: Dict[str, ipxact.BusInterface] = {}
+        # The port names add_bus() was given for each top-level bus interface, by logical port.
+        self._bus_port_names: Dict[str, Dict[str, str]] = {}
         self._ad_hoc_connections: Dict[FrozenSet[PortRef], ipxact.AdHocConnection] = {}
         self._interconnections: List[ipxact.Interconnection] = []
         self._monitor_interconnections: List[ipxact.MonitorInterconnection] = []
         # Names of every connection of any kind, so that no two get the same name.
         self._connection_names: Set[str] = set()
-        # Each "in" wire port already driven, and each bus interface already connected, with the
-        # name of the connection using it.
-        self._driven_ports: Dict[PortRef, str] = {}
+        # The bits of each "in" wire port already driven, whole (None) or a selection, with the name
+        # of the connection driving them, and each bus interface already connected, with the name
+        # of the connection using it.
+        self._driven_ports: Dict[PortRef, List[Tuple[Optional[_Select], str]]] = {}
         self._used_bus_interfaces: Dict[BusInterfaceRef, str] = {}
         self._bus_families: Dict[ipxact.VLNV, FrozenSet[ipxact.VLNV]] = {}
 
@@ -538,6 +717,37 @@ class Design:
             self.connect(ref, connect)
         return ref
 
+    def expose(self, port: PortRef, name: Optional[str] = None) -> PortRef:
+        """Add a top-level port copied from an instance port, named name or else as the instance
+        port is, and connect the two. The copy has the port's kind, direction and type, its
+        widths worked out with the instance's parameter values."""
+        what = "expose(): port"
+        self._check_ref(_check_type(port, PortRef, what), what)
+        where = f"expose({_describe(port)})"
+        if port.instance is None:
+            raise ValueError(f"{where}: the port is already a top-level one")
+        if port.select is not None:
+            raise ValueError(f"{where}: expose a whole port, not some of its bits")
+        if port.port.transactional is not None:
+            raise ValueError(f"{where}: only a wire or structured port can be exposed")
+        if _inside_direction(port) == _Direction.PHANTOM:
+            raise ValueError(f"{where}: a phantom port cannot be connected")
+        name = port.name if name is None else name
+        self._check_new_port_name(_check_name(name, f"{where}: name"), where)
+        values = self._instances[port.instance.name].component_instance.component_ref.config_element_values
+        copied = _sized(replace(copy.deepcopy(port.port), name=name), port.instance.component, values)
+        self._ports[name] = (copied, "expose()")
+        top = PortRef(None, name, copied)
+        try:
+            if _inside_direction(top) == _Direction.OUT:
+                self.connect(top, port)
+            else:
+                self.connect(port, top)
+        except ValueError:
+            del self._ports[name]
+            raise
+        return top
+
     def add_bus(
         self,
         name: str,
@@ -546,14 +756,17 @@ class Design:
         *,
         group: Optional[str] = None,
         connect: Union[IPInstance, BusInterfaceRef, None] = None,
+        port_names: Optional[Dict[str, str]] = None,
     ) -> BusInterfaceRef:
         """Add one top-level bus interface, and connect it to connect if given.
 
-        Its ports are added when it is connected, copied from the internal interface.
+        Its ports are added when it is connected, copied from the internal interface, and named
+        port_names[<logical port>], or else <name>_<logical port>.
         """
         where = f"add_bus({name!r})"
         if _check_name(name, "add_bus(): name") in self._buses:
             raise ValueError(f"{where}: top-level bus interface {name!r} already exists")
+        self._bus_port_names[name] = _port_names(port_names, f"{where}: port_names")
         bus_type_vlnv = _parse_vlnv(bus_type, f"{where}: bus_type")
         self._resolve(where, bus_type_vlnv, ipxact.BusDefinition)
         mode = _choice(mode, list(_TOP_MODE_ELEMENTS), f"{where}: mode")
@@ -565,8 +778,9 @@ class Design:
             self.connect_bus(ref, connect)
         return ref
 
-    def connect(self, source: PortRef, target: PortRef) -> None:
-        """Add one ad hoc connection between two whole ports."""
+    def connect(self, source: PortRef, target: PortRef, *, name: Optional[str] = None) -> None:
+        """Add one ad hoc connection between two ports, or the bits selected of them, named name
+        or, without it, <source>_to_<target>."""
         for what, ref in (("connect(): source", source), ("connect(): target", target)):
             self._check_ref(_check_type(ref, PortRef, what), what)
         where = f"connect({_describe(source)}, {_describe(target)})"
@@ -578,22 +792,43 @@ class Design:
             raise ValueError(f"{where}: these two ports are already connected")
         driven = [ref for ref in (source, target) if _inside_direction(ref) == _Direction.IN]
         for ref in driven:
-            if ref in self._driven_ports:
-                raise ValueError(f"{where}: {_describe(ref)} is already driven by {self._driven_ports[ref]}")
+            self._check_not_driven(ref, where)
 
-        name = self._new_connection_name(f"{_path(source, '_')}_to_{_path(target, '_')}")
+        name = self._connection_name(name, f"{_name_part(source)}_to_{_name_part(target)}", where)
         self._ad_hoc_connections[ports] = ipxact.AdHocConnection(
             name=name,
-            internal_port_references=[
-                ipxact.InternalPortReference(component_instance_ref=ref.instance.name, port_ref=ref.name)
-                for ref in (source, target)
-                if ref.instance is not None
-            ],
-            external_port_references=[
-                ipxact.ExternalPortReference(port_ref=ref.name) for ref in (source, target) if ref.instance is None
-            ],
+            internal_port_references=[_internal(ref) for ref in (source, target) if ref.instance is not None],
+            external_port_references=[_external(ref) for ref in (source, target) if ref.instance is None],
         )
-        self._driven_ports.update((ref, name) for ref in driven)
+        for ref in driven:
+            self._driven_ports.setdefault(_whole(ref), []).append((ref.select, name))
+
+    def tie(self, port: PortRef, value: Union[int, str], *, name: Optional[str] = None) -> None:
+        """Tie port, or the bits selected of it, to the constant value, an int or an IP-XACT
+        expression such as "7'b1010101": an ad hoc connection with a tiedValue and that port alone,
+        named name or, without it, <port>_tied. The port must be one the design drives: an instance
+        "in" or "inout" wire port, or a top-level "out" or "inout" one."""
+        self._check_ref(_check_type(port, PortRef, "tie(): port"), "tie(): port")
+        where = f"tie({_describe(port)}, {value!r})"
+        if isinstance(value, bool) or not isinstance(value, (int, str)):
+            raise TypeError(f"{where}: the value must be an int or an expression string, got {type(value).__name__}")
+        tied_value = _expression(value, f"{where}: value")
+        if _inside_direction(port) not in (_Direction.IN, _Direction.INOUT):
+            raise ValueError(
+                f"{where}: only a port the design drives can be tied: an instance 'in' or 'inout' wire port, "
+                "or a top-level 'out' or 'inout' one"
+            )
+        if _inside_direction(port) == _Direction.IN:
+            self._check_not_driven(port, where)
+        name = self._connection_name(name, f"{_name_part(port)}_tied", where)
+        self._ad_hoc_connections[frozenset((port,))] = ipxact.AdHocConnection(
+            name=name,
+            tied_value=tied_value,
+            internal_port_references=[_internal(port)] if port.instance is not None else [],
+            external_port_references=[_external(port)] if port.instance is None else [],
+        )
+        if _inside_direction(port) == _Direction.IN:
+            self._driven_ports.setdefault(_whole(port), []).append((port.select, name))
 
     def connect_clk(self, source: PortRef) -> List[PortRef]:
         """Connect source to every instance input port with the isClock qualifier that nothing
@@ -612,13 +847,15 @@ class Design:
         *,
         base_addr: Optional[int] = None,
         size: Optional[int] = None,
+        name: Optional[str] = None,
     ) -> None:
         """Connect one bus interface of a to one bus interface of b.
 
         A side given as an IPInstance uses whichever of its free initiator or target interfaces
         matches. A side given as a BusInterfaceRef uses exactly that one, whatever its mode. A
         monitor interface becomes a monitor interconnection, watching the other side. A top-level
-        interface becomes a hierInterface, and gets the ports of the internal one.
+        interface becomes a hierInterface, and gets the ports of the internal one. The
+        interconnection is called name, or else <a>_to_<b>.
         """
         where = f"connect_bus({_label(a)}, {_label(b)})"
         address_mapping = _address_mapping_extensions(where, base_addr, size)
@@ -652,11 +889,12 @@ class Design:
         top = next((ref for ref in (ref_a, ref_b) if ref.instance is None), None)
         if top is not None:
             internal = ref_b if top is ref_a else ref_a
-            abstraction_types, ports = _exposed(top, internal, where)
+            values = self._instances[_instance(internal).name].component_instance.component_ref.config_element_values
+            abstraction_types, ports = _exposed(top, internal, where, self._bus_port_names.get(top.name, {}), values)
             for port in ports:
                 self._check_new_port_name(port.name, where)
 
-        name = self._new_connection_name(f"{_end_name(a)}_to_{_end_name(b)}")
+        name = self._connection_name(name, f"{_end_name(a)}_to_{_end_name(b)}", where)
         if monitor is not None:
             watched = ref_b if monitor is ref_a else ref_a
             self._monitor_interconnections.append(
@@ -751,7 +989,7 @@ class Design:
             for record in self._instances.values()
             if record.instance is not source.instance and record.instance.component.model is not None
             for ref in (PortRef(record.instance, port.name, port) for port in record.instance.component.model.ports)
-            if _inside_direction(ref) == _Direction.IN and _qualified(ref.port, flag) and ref not in self._driven_ports
+            if _inside_direction(ref) == _Direction.IN and _qualified(ref.port, flag) and not self._driven_ports.get(ref)
         ]
         if not targets:
             raise ValueError(f"{where}: no instance has an 'in' port with the {element} qualifier left to connect")
@@ -769,6 +1007,24 @@ class Design:
         if vlnv not in self._bus_families:
             self._bus_families[vlnv] = _bus_family(vlnv, self.library)
         return self._bus_families[vlnv]
+
+    def _check_not_driven(self, ref: PortRef, where: str) -> None:
+        """Raise ValueError if any bit of ref, or of its selection, is already driven."""
+        for select, name in self._driven_ports.get(_whole(ref), []):
+            if _overlap(select, ref.select):
+                earlier = replace(ref, select=select)
+                raise ValueError(f"{where}: {_describe(earlier)} is already driven by {name}")
+
+    def _connection_name(self, name: object, automatic: str, where: str) -> str:
+        """The name a caller gave a connection, which no other connection may have, or else the
+        automatic one, with a number added if it is taken."""
+        if name is None:
+            return self._new_connection_name(automatic)
+        name = _check_name(name, f"{where}: name")
+        if name in self._connection_names:
+            raise ValueError(f"{where}: a connection is already named {name!r}")
+        self._connection_names.add(name)
+        return name
 
     def _new_connection_name(self, base: str) -> str:
         """Return base, or base with a number added if a connection already has that name."""

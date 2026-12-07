@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import ipxact
 import pytest
 from xactflow import Library, link
 
@@ -286,3 +287,85 @@ def test_the_design_links_against_the_component_containing_it():
     assert linked.component.vlnv == design.component_vlnv
     assert [h.bus_interface.name for i in linked.interconnections for h in i.hier_interfaces] == ["ext_if"]
     assert [r.port.name for refs in linked.ad_hoc_external_ports.values() for r in refs] == ["debug_req_i"]
+
+
+def _vectors(port):
+    return [(v.left.value, v.right.value) for v in port.wire.vectors]
+
+
+@pytest.mark.parametrize("parameters, data", [(None, ("31", "0")), ({"ADDR_WIDTH": 48}, ("47", "0"))])
+def test_copied_widths_are_worked_out_with_the_instance_parameter_values(design, parameters, data):
+    sized = design.add_ip("sized", "example.org:ip:sized_target:1.0", parameters=parameters)
+    design.add_bus("ext_if", SIMPLEBUS, "target", connect=sized)
+
+    ports = {p.name: p for p in design.build_component().model.ports}
+    assert _vectors(ports["ext_if_DATA"]) == [data]
+    assert _vectors(ports["ext_if_CLK"]) == []
+    # The internal component is not changed.
+    assert _vectors(sized.s_data_i.port) == [("ADDR_WIDTH-1", "0")]
+
+
+def test_port_names_name_the_copied_ports(design):
+    sized = design.add_ip("sized", "example.org:ip:sized_target:1.0", parameters={"ADDR_WIDTH": 48})
+    design.add_bus("s_apb", SIMPLEBUS, "target", connect=sized, port_names={"DATA": "s_apb_data_i"})
+
+    component = design.build_component()
+    assert [(p.name, _vectors(p)) for p in component.model.ports] == [
+        ("s_apb_CLK", []),
+        ("s_apb_data_i", [("47", "0")]),
+    ]
+    [abstraction_type] = component.bus_interfaces[0].abstraction_types
+    assert [(m.logical_port, m.physical_port) for m in abstraction_type.port_maps] == [
+        ("CLK", "s_apb_CLK"),
+        ("DATA", "s_apb_data_i"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "port_names, error, message",
+    [
+        ({"ADDR": "s_addr_i"}, ValueError, r"port_names names logical port\(s\) 'ADDR', which sized\.s_if does not map \(it maps: CLK, DATA\)"),
+        ({"CLK": "x_i", "DATA": "x_i"}, ValueError, r"gives the name\(s\) 'x_i' to more than one logical port"),
+        ({"DATA": "1x"}, ValueError, "port_names"),
+        (["DATA"], TypeError, "port_names must be a dict"),
+    ],
+)
+def test_bad_port_names_raise(design, port_names, error, message):
+    sized = design.add_ip("sized", "example.org:ip:sized_target:1.0")
+
+    with pytest.raises(error, match=message):
+        design.add_bus("ext_if", SIMPLEBUS, "target", connect=sized, port_names=port_names)
+
+
+def test_a_port_name_already_taken_raises(design):
+    sized = design.add_ip("sized", "example.org:ip:sized_target:1.0")
+    design.add_port("in", "s_data_i")
+
+    with pytest.raises(ValueError, match="top-level port 's_data_i' already exists, added by add_port"):
+        design.add_bus("ext_if", SIMPLEBUS, "target", connect=sized, port_names={"DATA": "s_data_i"})
+
+
+def test_a_width_that_cannot_be_worked_out_is_left_as_written():
+    from xactflow_archidesc.design import _sized
+
+    port = ipxact.Port(
+        name="p",
+        wire=ipxact.WirePort(
+            direction=ipxact.Direction.IN,
+            vectors=[ipxact.Vector(left=ipxact.Expression("UNKNOWN-1"), right=ipxact.Expression("0"))],
+        ),
+    )
+    component = ipxact.Component(vlnv=ipxact.VLNV("v", "l", "c", "1.0"))
+
+    assert _vectors(_sized(port, component, {})) == [("UNKNOWN-1", "0")]
+
+
+def test_a_design_with_named_and_sized_ports_links():
+    library = Library.scan(LIBRARY)
+    design = Design("example.org:soc:top:1.0", library)
+    sized = design.add_ip("sized", "example.org:ip:sized_target:1.0", parameters={"ADDR_WIDTH": 48})
+    design.add_bus("s_apb", SIMPLEBUS, "target", connect=sized, port_names={"DATA": "s_apb_data_i", "CLK": "s_apb_clk_i"})
+    library.add(design.build_component())
+    library.add(design.build())
+
+    assert link(design.build(), library).diagnostics == []
