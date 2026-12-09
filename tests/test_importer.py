@@ -7,7 +7,7 @@ import ipxact
 import pytest
 from xactflow import SCR, Diagnostic, Library, Severity, discover_importers
 
-from xactflow_archidesc import ArchiDescImporter
+from xactflow_archidesc import ArchiDescImporter, current_library
 
 LIBRARY = Path(__file__).parent / "fixtures" / "library"
 
@@ -23,6 +23,11 @@ debug = design.add_ip("debug", "example.org:ip:debug_module:1.0")
 design.connect_bus(cpu, ic)
 design.connect(debug.debug_req_o, cpu.debug_req_i)
 """
+
+# SCRIPT looking its IPs up in the library it is imported into, instead of scanning its own.
+CURRENT_LIBRARY_SCRIPT = SCRIPT.replace(
+    "from xactflow_archidesc import Design", "from xactflow_archidesc import Design, current_library"
+).replace(f"Library.scan({str(LIBRARY)!r})", "current_library()")
 
 # Two ports that both require: Design.connect does not compare transactional ports, link() does.
 BROKEN_SCRIPT = f"""
@@ -162,6 +167,42 @@ def test_import_rejects_a_script_without_a_design(tmp_path, ending, message):
 
     with pytest.raises(ValueError, match=message):
         _import(script)
+
+
+def test_script_looks_its_ips_up_in_the_library_it_is_imported_into(tmp_path):
+    script = tmp_path / "top.py"
+    script.write_text(CURRENT_LIBRARY_SCRIPT)
+    library = Library.scan(LIBRARY)
+    looked_up = list(library.documents())
+
+    design = _import(script, library)
+
+    assert [i.instance_name for i in design.component_instances] == ["cpu", "ic", "debug"]
+    assert list(library.documents()) == looked_up + list(library.targets())
+    assert library.diagnostics == []
+
+
+def test_script_does_not_find_its_ips_in_an_empty_library_it_is_imported_into(tmp_path):
+    script = tmp_path / "top.py"
+    script.write_text(CURRENT_LIBRARY_SCRIPT)
+
+    with pytest.raises(ValueError, match="no document with VLNV example.org:ip:cpu:1.0 in the library"):
+        _import(script)
+
+
+def test_current_library_outside_a_script_raises():
+    with pytest.raises(RuntimeError, match="only available in a design script run by the archidesc importer"):
+        current_library()
+
+
+def test_current_library_is_unset_once_the_script_has_run_even_if_it_raised(tmp_path):
+    script = tmp_path / "top.py"
+    script.write_text(CURRENT_LIBRARY_SCRIPT + "raise RuntimeError('boom')\n")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        ArchiDescImporter().import_(script, Library.scan(LIBRARY))
+    with pytest.raises(RuntimeError, match="only available in a design script"):
+        current_library()
 
 
 def test_script_can_import_a_module_next_to_it(tmp_path):

@@ -76,6 +76,22 @@ def test_cli_writes_the_component_and_the_design_unless_no_xml(tmp_path, extra, 
     assert sorted(path.name for path in tmp_path.iterdir()) == written
 
 
+def test_cli_gives_the_script_the_library_of_lib_file(tmp_path):
+    # A build system passes its own file list, the script only names the IPs it uses.
+    script = tmp_path / "soc.py"
+    script.write_text(
+        SCRIPT.read_text()
+        .replace("from xactflow_archidesc import Design", "from xactflow_archidesc import Design, current_library")
+        .replace('Library.scan(Path(__file__).parent / "library")', "current_library()")
+    )
+    lib_files = [str(path) for path in sorted((SCRIPT.parent / "library").glob("*.xml"))]
+    output = tmp_path / "out"
+    argv = ["archidesc", str(script), "--output", str(output), "--lib-file", *lib_files]
+
+    assert main(argv) == 0
+    assert sorted(path.name for path in output.iterdir()) == OUTPUTS
+
+
 def test_cli_writes_nothing_when_the_design_does_not_link(tmp_path, capsys):
     # Two ports that both require: Design.connect does not compare transactional ports, link() does.
     script = tmp_path / "top.py"

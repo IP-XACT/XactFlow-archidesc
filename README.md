@@ -114,6 +114,23 @@ This writes `out/example.org_soc_example.component_0.1.xml` and
 every run: if `out/` is also given with `--lib`, the new documents replace the ones read from
 there instead of being reported as duplicate VLNVs.
 
+Instead of scanning its own library, a script can look its IPs up in the one it is imported
+into, `--lib` and `--lib-file` from the CLI. A build system then chooses the IP-XACT files
+and the script only names the IPs it uses:
+
+```python
+from xactflow_archidesc import Design, current_library
+
+design = Design("example.org:soc:example:0.1", current_library())
+```
+
+```bash
+xactflow archidesc soc.py --output out/ --lib-file ip/cpu.xml ip/uart.xml ...
+```
+
+`current_library()` raises `RuntimeError` outside a script run by the importer, e.g. with
+`python soc.py`.
+
 The design is linked before anything is written, so `--lib` has to give the components it
 instantiates. Every call of the script is checked when it runs, but some IP-XACT rules are
 only checked by the link, two transactional ports connected together, for example. A link

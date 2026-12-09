@@ -148,7 +148,10 @@ class Design:
     \item \code{library}: an already-scanned \code{xactflow.Library}. The script builds
     this itself (\code{Library.scan(...)}) and passes it in, \code{Design} never
     constructs or owns a \code{Library} implicitly. This keeps the script fully
-    self-contained.
+    self-contained. A script run by the importer can instead pass
+    \code{current\_library()}, the library it is imported into (from the XactFlow CLI, the
+    one read from \code{-{}-lib} and \code{-{}-lib-file}), so that the caller, e.g.\ a build
+    system, chooses the IP-XACT files rather than the script.
     \item \code{module\_name}: the name of the module the component stands for, written
     as the \code{moduleName} of its component instantiation, for an HDL generator to name
     the module after. It defaults to the name in \code{vlnv}, before \code{.component} or
@@ -471,10 +474,11 @@ calls \code{.build\_component()} and \code{.build()} on it and adds both results
 \code{library} as targets (\code{library.add(document, source, replace=True,
 target=True)}), which is what an exporter writes. They are regenerated from the script on
 every run, so they replace the documents with the same VLNVs already in \code{library},
-e.g.\ its previous output scanned from a \code{-{}-lib} folder. The script still builds
-its own \code{Design} on its own \code{Library}: \code{library} is where the results go,
-and where an exporter run after the importer looks up the components the design
-instantiates.
+e.g.\ its previous output scanned from a \code{-{}-lib} folder. The script builds its own
+\code{Design}, on its own \code{Library} or on \code{library} itself, which
+\code{current\_library()} returns while the script runs (it raises \code{RuntimeError}
+anywhere else). \code{library} is where the results go, and where an exporter run after the
+importer looks up the components the design instantiates.
 
 It then links the design against \code{library}, giving \code{link()} the component it
 has just built as the one containing the design (\code{link(design, library,

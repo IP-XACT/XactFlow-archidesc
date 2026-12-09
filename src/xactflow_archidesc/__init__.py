@@ -1,7 +1,8 @@
-__version__ = "0.4.1"
+__version__ = "0.4.2"
 
 import runpy
 import sys
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Set
 
@@ -9,13 +10,36 @@ from xactflow import Importer, Library, link
 
 from .design import BusInterfaceRef, Design, IPInstance, PortRef
 
+# The library ArchiDescImporter.import_() is running a script with, see current_library().
+_current_library: ContextVar[Library] = ContextVar("xactflow_archidesc_current_library")
+
+
+def current_library() -> Library:
+    """Return the Library the archidesc importer runs the current design script with.
+
+    From the XactFlow CLI, that is the library read from --lib and --lib-file, so a script can
+    look its IPs up in the IP-XACT files the caller gives (e.g. a build system's file list)
+    instead of finding them itself:
+
+        design = Design("example.org:soc:top:1.0", current_library())
+
+    Raises RuntimeError when no script is being run by ArchiDescImporter.import_().
+    """
+    try:
+        return _current_library.get()
+    except LookupError:
+        raise RuntimeError(
+            "current_library() is only available in a design script run by the archidesc importer"
+        ) from None
+
 
 class ArchiDescImporter(Importer):
     """Runs a Python design description script and adds the ipxact.Design it describes, and the
     ipxact.Component containing it, to a Library, as targets.
 
     The script must define a module-level variable named `design`, holding a Design. It runs
-    like `python script.py` would: its own folder is importable while it runs.
+    like `python script.py` would: its own folder is importable while it runs. It can build
+    its own Library, or get the one it is imported into with current_library().
 
     Both are regenerated from the script on every run, so they replace a document with the same
     VLNV already in the library, e.g. the previous output scanned from a --lib folder.
@@ -41,9 +65,11 @@ class ArchiDescImporter(Importer):
         folder = str(source_path.parent)
         modules_before = set(sys.modules)
         sys.path.insert(0, folder)
+        token = _current_library.set(library)
         try:
             namespace = runpy.run_path(str(source_path))
         finally:
+            _current_library.reset(token)
             _forget_modules_from(source_path.parent, modules_before)
             if folder in sys.path:  # the script may have removed it itself
                 sys.path.remove(folder)
@@ -86,4 +112,4 @@ def _forget_modules_from(folder: Path, modules_before: Set[str]) -> None:
             del sys.modules[name]
 
 
-__all__ = ["__version__", "ArchiDescImporter", "BusInterfaceRef", "Design", "IPInstance", "PortRef"]
+__all__ = ["__version__", "ArchiDescImporter", "BusInterfaceRef", "Design", "IPInstance", "PortRef", "current_library"]

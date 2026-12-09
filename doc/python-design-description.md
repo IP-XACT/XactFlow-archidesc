@@ -73,7 +73,10 @@ class Design:
   fields) raises `ValueError` at construction.
 - `library`: an already-scanned `xactflow.Library`. The script builds this itself
   (`Library.scan(...)`) and passes it in, `Design` never constructs or owns a `Library`
-  implicitly. This keeps the script fully self-contained.
+  implicitly. This keeps the script fully self-contained. A script run by the importer can
+  instead pass `current_library()`, the library it is imported into (from the XactFlow CLI,
+  the one read from `--lib` and `--lib-file`), so that the caller, e.g. a build system,
+  chooses the IP-XACT files rather than the script.
 - `module_name`: the name of the module the component stands for, written as the
   `moduleName` of its component instantiation, for an HDL generator to name the module
   after. It defaults to the name in `vlnv`, before `.component` or `.design` is appended:
@@ -357,9 +360,10 @@ raises `ValueError` naming what was expected. It then calls `.build_component()`
 (`library.add(document, source, replace=True, target=True)`), which is what an exporter
 writes. They are regenerated from the script on every run, so they replace the documents
 with the same VLNVs already in `library`, e.g. its previous output scanned from a `--lib`
-folder. The script still builds its own `Design` on its own `Library`: `library` is where
-the results go, and where an exporter run after the importer looks up the components the
-design instantiates.
+folder. The script builds its own `Design`, on its own `Library` or on `library` itself,
+which `current_library()` returns while the script runs (it raises `RuntimeError` anywhere
+else). `library` is where the results go, and where an exporter run after the importer looks
+up the components the design instantiates.
 
 It then links the design against `library`, giving `link()` the component it has just built
 as the one containing the design (`link(design, library, component=component)`), so a stale
