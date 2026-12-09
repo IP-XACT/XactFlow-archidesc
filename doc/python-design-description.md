@@ -142,7 +142,18 @@ class IPInstance:
 - `instance.some_port` is a shorthand for `instance.port("some_port")`. If a port has
   the same name as an `IPInstance` attribute, such as `name`, use `.port(...)` instead.
 
-### `connect_bus(a, b, *, base_addr=None, size=None)`
+#### Selecting bits of a port
+
+Indexing a `PortRef` selects some of its bits, written as SystemVerilog writes them:
+`cpu.irq_i[3:0]`, `cpu.irq_i[5]` for one bit, or with IP-XACT expressions,
+`cpu.irq_i["W-1":0]`. It works on a top-level port too. `connect()` and `tie()` then write
+the selection as the `partSelect` of the port's reference, and only those bits count as
+driven. The port must be a wire port with one vector; a bound must be a non-negative `int` or
+a non-empty expression string. When both bounds and the port's vector are plain numbers, the
+selection must lie within the vector and go the same way round (`[3:0]` of a `[7:0]` port,
+`[0:3]` of a `[0:7]` one). A selection cannot be selected again.
+
+### `connect_bus(a, b, *, base_addr=None, size=None, name=None)`
 
 Connects one bus interface on `a` to one bus interface on `b`. Each argument is either a
 plain `IPInstance` (pick one of its bus interfaces automatically) or an
@@ -174,7 +185,9 @@ plain `IPInstance` (pick one of its bus interfaces automatically) or an
    bus interfaces are still free on each side.
 
 On success, one `ipxact.Interconnection` is added to the design, with `active_interface`
-set from `a`'s side and `other_active_interfaces=[<b's side>]`. Its name always follows
+set from `a`'s side and `other_active_interfaces=[<b's side>]`. It is called `name`, if
+given, which must follow the naming rule and not be the name of another connection; the
+nets generated for the bus are then usually named after it too. Otherwise its name follows
 the same pattern, `<instance a>_to_<instance b>`, built from the two instance names even
 when an interface is named with `.bus(...)` (a number is added at the end if that name is
 already taken, e.g. a second link between the same two instances). Both interfaces are
@@ -207,10 +220,10 @@ standards-compliant addressing mechanism; anything reading it back needs to know
 for it specifically. It should be revisited (and likely replaced) once `XactFlow`
 applies `DesignConfiguration`/`addressSpace` for real.
 
-### `connect(source, target)`
+### `connect(source, target, *, name=None)`
 
 An ad hoc, signal-level connection between exactly two ports, each a `PortRef` (from
-`.port(name)` or the attribute shorthand). Unlike `connect_bus`, which leaves signal-level
+`.port(name)` or the attribute shorthand), whole or [some of its bits](#selecting-bits-of-a-port). Unlike `connect_bus`, which leaves signal-level
 compatibility to `link()`, `connect` checks the ports itself, since the check is cheap
 and both ports are already in hand:
 
@@ -218,17 +231,40 @@ and both ports are already in hand:
   (see [`add_port`](#add_portdirection-name-widthnone--connectnone---portref)).
 - Directions must be compatible: one `out` and one `in`, or either side `inout`. Two
   `out`s or two `in`s raise `ValueError` naming both ports and their directions.
-- A port cannot be connected to itself, and the same two ports cannot be connected twice.
-- An `in` port can only be driven by one connection.
+- A port cannot be connected to itself, whatever bits are selected, and the same two ports
+  cannot be connected twice.
+- Each bit of an `in` port can only be driven by one connection: ten connections can drive
+  the ten bits of an interrupt input one each. Two selections whose bounds are plain numbers
+  must not share a bit, a whole port shares every bit, and two selections written with
+  expressions are only compared as written.
 
 On success, appends one `ipxact.AdHocConnection` with a single `InternalPortReference`
-pair (`component_instance_ref`/`port_ref` for each side), named
-`f"{source.instance.name}_{source.name}_to_{target.instance.name}_{target.name}"`
-(a number is added at the end if that name is already taken). A top-level port is
-written as an `ExternalPortReference` instead, and named by its own name alone.
-Bit-slice or struct-sub-port ad hoc connections (`SubPortReference`/`PartSelect` in
-`ipxact-compiler`'s model) are out of scope for this first version; `connect()` only
-wires whole ports to whole ports.
+pair (`component_instance_ref`/`port_ref`, and `part_select` for a selection, for each
+side). It is called `name`, if given, which must follow the naming rule and not be the name
+of another connection; a net generated from the design is then called that too. Otherwise
+it is named `f"{source.instance.name}_{source.name}_to_{target.instance.name}_{target.name}"`,
+with the bits added after a port when they are plain numbers (`cpu_irq_i_3_0`, `cpu_irq_i_5`),
+and a number added at the end if that name is already taken. A top-level port is written as
+an `ExternalPortReference` instead, and named by its own name alone. Struct sub-port ad hoc
+connections (`SubPortReference` in `ipxact-compiler`'s model) are out of scope for this
+first version.
+
+### `tie(port, value, *, name=None)`
+
+Ties a port, whole or some of its bits, to a constant: an `ipxact.AdHocConnection` with a
+`tiedValue` and that one port reference, e.g. an address strap or an unused interrupt input:
+
+```python
+design.tie(i2c.chip_addr_i, "7'b1010101")
+design.tie(plic.intr_src_i[0], 0, name="plic_tied_low")
+```
+
+- `value` is an `int` or an IP-XACT expression string, such as `"7'b1010101"`.
+- The port must be one the design drives: an instance `in` or `inout` wire port, or a
+  top-level `out` or `inout` one. Its bits then count as driven, as for `connect()`, so they
+  cannot also be driven by a connection or another tie.
+- `name` works as for `connect()`; without it the connection is named `<port>_tied`, e.g.
+  `plic_intr_src_i_0_tied`.
 
 ### `add_port(direction, name, width=None, *, connect=None) -> PortRef`
 
@@ -252,7 +288,28 @@ direction, or an `inout` one, and drives a top-level `out` port only once. A top
 `in` port can drive several instance ports, one `connect()` call each. Two top-level ports
 cannot be connected together.
 
-### `add_bus(name, bus_type, mode, *, group=None, connect=None) -> BusInterfaceRef`
+### `expose(port, name=None) -> PortRef`
+
+Adds a top-level port copied from an instance port, and connects the two: a pin that only
+passes an instance's port through to the outside, without writing its type again.
+
+```python
+design.expose(soc_ctrl.gpios_pad_attr_o)        # same name, direction and type
+design.expose(uart.tx_o, name="uart_tx_pad_o")  # another name
+```
+
+- The copy has the instance port's kind, direction and type: a wire port with its vectors,
+  or a structured one with its type name, `packed` and sub-ports. Its widths are worked out
+  with the instance's parameter values, as for a [top-level bus interface](#add_busname-bus_type-mode--groupnone-connectnone-port_namesnone---businterfaceref).
+- It is named `name`, or else as the instance port is, and follows the same rules as an
+  `add_port` name.
+- The port must be a whole port of an instance: not a top-level one, not some of its bits,
+  not a transactional or phantom one.
+- The two are connected as `connect()` would, so an exposed input counts as driven.
+
+Returns the top-level `PortRef`.
+
+### `add_bus(name, bus_type, mode, *, group=None, connect=None, port_names=None) -> BusInterfaceRef`
 
 Declares one top-level bus interface: a bus interface of the component containing the
 design, which the design reaches with a `hierInterface`.
@@ -286,6 +343,17 @@ named `<interface>_<logical port>`, a copy of the internal one (same direction, 
 width). `ext_if` connected to an interface mapping the logical ports `CLK` and `DATA`
 gives the top-level ports `ext_if_CLK` and `ext_if_DATA`. A name already taken by another
 top-level port raises `ValueError`.
+
+- `port_names` gives some or all of them other names, by logical port, e.g. to keep the
+  names an existing module has: `port_names={"PADDR": "s_apb_paddr_i", "PSEL": "s_apb_psel_i"}`.
+  A logical port the internal interface does not map raises `ValueError` when the interface
+  is connected, and so does a name given to two logical ports or not following the naming
+  rule, when it is added.
+- A copied port's width is worked out with the internal instance's parameter values, its
+  `add_ip` overrides in place of the defaults: a `[ADDR_WIDTH-1:0]` port of an instance with
+  `ADDR_WIDTH` 48 becomes `[47:0]`. Written as it is, it would refer to a parameter of the
+  internal component, which the component containing the design does not have. A bound that
+  cannot be worked out as a whole number is kept as written.
 
 ### `connect_clk(source) -> list[PortRef]` and `connect_rst(source) -> list[PortRef]`
 
@@ -448,9 +516,9 @@ Things this first version leaves open, on purpose:
 - **Top-level ports copied from part of a port**: a top-level bus interface copies whole
   internal ports. A port map onto part of an internal port (a `partSelect` or sub-port)
   would need a top-level port of just that part, and is refused until that is designed.
-  A copied port also keeps its width as written, which can refer to a parameter of the
-  internal component that the component containing the design does not have; that needs
-  the width evaluated first.
+  A copied port's width is worked out as a number when it can be; one that cannot is kept
+  as written, and can then refer to a parameter of the internal component that the
+  component containing the design does not have.
 - **Reset levels**: `isReset` carries the level at which a reset is active, `low` or
   `high`. `connect_rst` does not compare it for now: the source and every reset port it
   connects are considered active at the same level, and the script author makes sure

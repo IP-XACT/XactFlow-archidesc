@@ -231,7 +231,19 @@ class IPInstance:
     use \code{.port(...)} instead.
 \end{itemize}
 
-\subsection{\texttt{connect\_bus(a, b, *, base\_addr=None, size=None)}}
+\subsubsection{Selecting bits of a port}\label{sec:bits}
+
+Indexing a \code{PortRef} selects some of its bits, written as SystemVerilog writes them:
+\code{cpu.irq\_i[3:0]}, \code{cpu.irq\_i[5]} for one bit, or with IP-XACT expressions,
+\code{cpu.irq\_i["W-1":0]}. It works on a top-level port too. \code{connect()} and
+\code{tie()} then write the selection as the \code{partSelect} of the port's reference, and
+only those bits count as driven. The port must be a wire port with one vector; a bound must
+be a non-negative \code{int} or a non-empty expression string. When both bounds and the
+port's vector are plain numbers, the selection must lie within the vector and go the same
+way round (\code{[3:0]} of a \code{[7:0]} port, \code{[0:3]} of a \code{[0:7]} one). A
+selection cannot be selected again.
+
+\subsection{\texttt{connect\_bus(a, b, *, base\_addr=None, size=None, name=None)}}
 
 Connects one bus interface on \code{a} to one bus interface on \code{b}. Each argument is
 either a plain \code{IPInstance} (pick one of its bus interfaces automatically) or an
@@ -266,7 +278,9 @@ either a plain \code{IPInstance} (pick one of its bus interfaces automatically) 
 
 On success, one \code{ipxact.Interconnection} is added to the design, with
 \code{active\_interface} set from \code{a}'s side and \code{other\_active\_interfaces=[<b's
-side>]}. Its name always follows the same pattern, \code{<instance a>\_to\_<instance b>},
+side>]}. It is called \code{name}, if given, which must follow the naming rule and not be
+the name of another connection; the nets generated for the bus are then usually named after
+it too. Otherwise its name follows the same pattern, \code{<instance a>\_to\_<instance b>},
 built from the two instance names even when an interface is named with \code{.bus(...)} (a
 number is added at the end if that name is already taken, e.g.\ a second link between the
 same two instances). Both interfaces are now marked used, so a later
@@ -300,10 +314,11 @@ standards-compliant addressing mechanism; anything reading it back needs to know
 for it specifically. It should be revisited (and likely replaced) once \code{XactFlow}
 applies \code{DesignConfiguration}/\code{addressSpace} for real.
 
-\subsection{\texttt{connect(source, target)}}
+\subsection{\texttt{connect(source, target, *, name=None)}}
 
 An ad hoc, signal-level connection between exactly two ports, each a \code{PortRef}
-(from \code{.port(name)} or the attribute shorthand). Unlike \code{connect\_bus}, which
+(from \code{.port(name)} or the attribute shorthand), whole or some of its bits
+(Section~\ref{sec:bits}). Unlike \code{connect\_bus}, which
 leaves signal-level compatibility to \code{link()}, \code{connect} checks the ports
 itself, since the check is cheap and both ports are already in hand:
 
@@ -313,20 +328,46 @@ itself, since the check is cheap and both ports are already in hand:
     \item Directions must be compatible: one \code{out} and one \code{in}, or either side
     \code{inout}. Two \code{out}s or two \code{in}s raise \code{ValueError} naming both
     ports and their directions.
-    \item A port cannot be connected to itself, and the same two ports cannot be
-    connected twice.
-    \item An \code{in} port can only be driven by one connection.
+    \item A port cannot be connected to itself, whatever bits are selected, and the same
+    two ports cannot be connected twice.
+    \item Each bit of an \code{in} port can only be driven by one connection: ten
+    connections can drive the ten bits of an interrupt input one each. Two selections whose
+    bounds are plain numbers must not share a bit, a whole port shares every bit, and two
+    selections written with expressions are only compared as written.
 \end{itemize}
 
 On success, appends one \code{ipxact.AdHocConnection} with a single
-\code{InternalPortReference} pair (\code{component\_instance\_ref}/\code{port\_ref} for
-each side), named
-\code{f"\{source.instance.name\}\_\{source.name\}\_to\_\{target.instance.name\}\_\{target.name\}"}
-(a number is added at the end if that name is already taken). A top-level port is
-written as an \code{ExternalPortReference} instead, and named by its own name alone.
-Bit-slice or struct-sub-port ad hoc connections (\code{SubPortReference}/\code{PartSelect}
-in \code{ipxact-compiler}'s model) are out of scope for this first version;
-\code{connect()} only wires whole ports to whole ports.
+\code{InternalPortReference} pair (\code{component\_instance\_ref}/\code{port\_ref}, and
+\code{part\_select} for a selection, for each side). It is called \code{name}, if given,
+which must follow the naming rule and not be the name of another connection; a net
+generated from the design is then called that too. Otherwise it is named
+\code{f"\{source.instance.name\}\_\{source.name\}\_to\_\{target.instance.name\}\_\{target.name\}"},
+with the bits added after a port when they are plain numbers (\code{cpu\_irq\_i\_3\_0},
+\code{cpu\_irq\_i\_5}), and a number added at the end if that name is already taken. A
+top-level port is written as an \code{ExternalPortReference} instead, and named by its own
+name alone. Struct sub-port ad hoc connections (\code{SubPortReference} in
+\code{ipxact-compiler}'s model) are out of scope for this first version.
+
+\subsection{\texttt{tie(port, value, *, name=None)}}
+
+Ties a port, whole or some of its bits, to a constant: an \code{ipxact.AdHocConnection}
+with a \code{tiedValue} and that one port reference, e.g. an address strap or an unused
+interrupt input:
+
+\begin{lstlisting}[style=pyblock, caption={Tying ports to constants.}]
+design.tie(i2c.chip_addr_i, "7'b1010101")
+design.tie(plic.intr_src_i[0], 0, name="plic_tied_low")
+\end{lstlisting}
+
+\begin{itemize}
+    \item \code{value} is an \code{int} or an IP-XACT expression string, such as
+    \code{"7'b1010101"}.
+    \item The port must be one the design drives: an instance \code{in} or \code{inout}
+    wire port, or a top-level \code{out} or \code{inout} one. Its bits then count as driven,
+    as for \code{connect()}, so they cannot also be driven by a connection or another tie.
+    \item \code{name} works as for \code{connect()}; without it the connection is named
+    \code{<port>\_tied}, e.g. \code{plic\_intr\_src\_i\_0\_tied}.
+\end{itemize}
 
 \subsection{\texttt{add\_port(direction, name, width=None, *, connect=None) -> PortRef}}
 \label{sec:add-port}
@@ -355,7 +396,31 @@ with an instance port of the same direction, or an \code{inout} one, and drives 
 top-level \code{out} port only once. A top-level \code{in} port can drive several instance
 ports, one \code{connect()} call each. Two top-level ports cannot be connected together.
 
-\subsection{\texttt{add\_bus(name, bus\_type, mode, *, group=None, connect=None) -> BusInterfaceRef}}
+\subsection{\texttt{expose(port, name=None) -> PortRef}}
+
+Adds a top-level port copied from an instance port, and connects the two: a pin that only
+passes an instance's port through to the outside, without writing its type again.
+
+\begin{lstlisting}[style=pyblock, caption={Exposing instance ports.}]
+design.expose(soc_ctrl.gpios_pad_attr_o)        # same name, direction and type
+design.expose(uart.tx_o, name="uart_tx_pad_o")  # another name
+\end{lstlisting}
+
+\begin{itemize}
+    \item The copy has the instance port's kind, direction and type: a wire port with its
+    vectors, or a structured one with its type name, \code{packed} and sub-ports. Its widths
+    are worked out with the instance's parameter values, as for a top-level bus interface.
+    \item It is named \code{name}, or else as the instance port is, and follows the same
+    rules as an \code{add\_port} name.
+    \item The port must be a whole port of an instance: not a top-level one, not some of
+    its bits, not a transactional or phantom one.
+    \item The two are connected as \code{connect()} would, so an exposed input counts as
+    driven.
+\end{itemize}
+
+Returns the top-level \code{PortRef}.
+
+\subsection{\texttt{add\_bus(name, bus\_type, mode, *, group=None, connect=None, port\_names=None) -> BusInterfaceRef}}
 
 Declares one top-level bus interface: a bus interface of the component containing the
 design, which the design reaches with a \code{hierInterface}.
@@ -393,6 +458,21 @@ named \code{<interface>\_<logical port>}, a copy of the internal one (same direc
 width). \code{ext\_if} connected to an interface mapping the logical ports \code{CLK} and
 \code{DATA} gives the top-level ports \code{ext\_if\_CLK} and \code{ext\_if\_DATA}. A name
 already taken by another top-level port raises \code{ValueError}.
+
+\begin{itemize}
+    \item \code{port\_names} gives some or all of them other names, by logical port, e.g.
+    to keep the names an existing module has:
+    \code{port\_names=\{"PADDR": "s\_apb\_paddr\_i", "PSEL": "s\_apb\_psel\_i"\}}. A logical
+    port the internal interface does not map raises \code{ValueError} when the interface is
+    connected, and so does a name given to two logical ports or not following the naming
+    rule, when it is added.
+    \item A copied port's width is worked out with the internal instance's parameter
+    values, its \code{add\_ip} overrides in place of the defaults: a
+    \code{[ADDR\_WIDTH-1:0]} port of an instance with \code{ADDR\_WIDTH} 48 becomes
+    \code{[47:0]}. Written as it is, it would refer to a parameter of the internal
+    component, which the component containing the design does not have. A bound that cannot
+    be worked out as a whole number is kept as written.
+\end{itemize}
 
 \subsection{\texttt{connect\_clk(source) -> list[PortRef]} and \texttt{connect\_rst(source) -> list[PortRef]}}
 
@@ -571,9 +651,9 @@ Things this first version leaves open, on purpose:
     \item \textbf{Top-level ports copied from part of a port}: a top-level bus interface
     copies whole internal ports. A port map onto part of an internal port (a
     \code{partSelect} or sub-port) would need a top-level port of just that part, and is
-    refused until that is designed. A copied port also keeps its width as written, which
-    can refer to a parameter of the internal component that the component containing the
-    design does not have; that needs the width evaluated first.
+    refused until that is designed. A copied port's width is worked out as a number when
+    it can be; one that cannot is kept as written, and can then refer to a parameter of the
+    internal component that the component containing the design does not have.
     \item \textbf{Reset levels}: \code{isReset} carries the level at which a reset is
     active, \code{low} or \code{high}. \code{connect\_rst} does not compare it for now:
     the source and every reset port it connects are considered active at the same level,

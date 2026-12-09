@@ -172,3 +172,22 @@ def test_connect_and_connect_bus_never_give_two_connections_the_same_name(design
     built = design.build()
     assert built.interconnections[0].name == "debug_debug_req_o_to_cpu_debug_req_i"
     assert built.ad_hoc_connections[0].name == "debug_debug_req_o_to_cpu_debug_req_i_2"
+
+
+def test_connect_bus_takes_a_name(design, ip):
+    design.connect_bus(ip["cpu"], ip["ic"], name="obi_host0")
+
+    [interconnection] = design.build().interconnections
+    assert interconnection.name == "obi_host0"
+
+
+@pytest.mark.parametrize(
+    "name, message",
+    [("1bus", "connect_bus.*name"), ("cpu_to_ic", "a connection is already named 'cpu_to_ic'")],
+)
+def test_connect_bus_rejects_a_bad_name(design, ip, name, message):
+    design.connect_bus(ip["cpu"], ip["ic"])
+
+    with pytest.raises(ValueError, match=message):
+        design.connect_bus(ip["uart"], ip["ic"].bus("m0"), name=name)
+    assert len(design.build().interconnections) == 1

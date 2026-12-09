@@ -81,13 +81,20 @@ In short:
   `transforms`.
 - `connect_bus(a, b, ...)` connects a bus interface of `a` to one of `b`. It picks them by
   itself, or uses the one named with `instance.bus("name")`. `base_addr`/`size` place a target
-  in the address map.
+  in the address map, and `name=` names the connection.
 - `connect(source, target)` connects two ports. `instance.some_port` is short for
-  `instance.port("some_port")`.
+  `instance.port("some_port")`, and `instance.some_port[3:0]` selects some of its bits.
+  `name=` names the connection.
+- `tie(port, value)` ties a port, or some of its bits, to a constant, e.g.
+  `design.tie(i2c.chip_addr_i, "7'b1010101")`.
 - `add_port(direction, name, width=None)` adds a top-level port, and
   `add_bus(name, bus_type, mode)` a top-level bus interface. `connect()` and `connect_bus()`
   connect them to the instances, or `connect=` does it right away. A top-level bus interface
-  gets its ports from the internal interface it connects to, named `<bus>_<logical port>`.
+  gets its ports from the internal interface it connects to, named `<bus>_<logical port>` or
+  as `port_names={"PADDR": "s_apb_paddr_i", ...}` says, with widths worked out with the
+  internal instance's parameter values.
+- `expose(port, name=None)` adds a top-level port copied from an instance port (its kind,
+  direction and type, struct ports included) and connects the two: the usual pass-through pin.
 - `connect_clk(source)` and `connect_rst(source)` connect a clock or a reset to every
   instance `in` port with the `isClock` or `isReset` qualifier that nothing drives yet. A
   top-level source gets the qualifier too.
@@ -212,8 +219,8 @@ importer takes no options.
 - `connect_rst` ignores the reset level (`isReset level="low"` or `"high"`): the source and
   the reset ports it connects are considered active at the same level.
 - A top-level bus interface copies whole internal ports. A port map onto part of a port (a
-  `partSelect` or sub-port) is refused, and a copied port keeps its width as written, even
-  when it refers to a parameter of the internal component.
+  `partSelect` or sub-port) is refused. A copied port's width that cannot be worked out as a
+  number is kept as written, even when it refers to a parameter of the internal component.
 - A design describes one level only. Hierarchical designs, a real address mapping (instead of
   the `addressMapping` placeholder) and protocol bridges are not handled yet, see the open
   questions at the end of [the format description](doc/python-design-description.md).
