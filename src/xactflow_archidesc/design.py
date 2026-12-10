@@ -47,6 +47,9 @@ _INSIDE_DIRECTION = {
 # The directions add_port() accepts.
 _TOP_DIRECTIONS = (_Direction.IN, _Direction.OUT, _Direction.INOUT)
 
+# The suffix of a top-level bus port name, from the direction of the wire port it copies.
+_DIRECTION_SUFFIX = {_Direction.IN: "_i", _Direction.OUT: "_o", _Direction.INOUT: "_io"}
+
 _QUALIFIERS = {
     "connect_clk": ("is_clock", "isClock", lambda: True),
     "connect_rst": ("is_reset", "isReset", lambda: ipxact.LevelFlag(True)),
@@ -366,13 +369,13 @@ def _mode_element(mode: ipxact.InterfaceMode, group: object, where: str) -> Tupl
 
 def _exposed(top: BusInterfaceRef, internal: BusInterfaceRef, where: str) -> Tuple[List[ipxact.AbstractionType], List[ipxact.Port]]:
     """What a top-level bus interface takes from the internal one it connects to: its abstraction
-    types, and a top-level port for each port they map, named <bus>_<logical port> and copied from
-    the internal port.
+    types, and a top-level port for each port they map, copied from the internal port and named
+    <bus>_<logical port in lowercase>, with _i, _o or _io added for an in, out or inout wire port.
     """
     component = _instance(internal).component
     internal_ports = component.model.ports if component.model is not None else []
     abstraction_types = copy.deepcopy(internal.bus_interface.abstraction_types)
-    sources: Dict[str, str] = {}  # top-level port name -> internal port it copies
+    sources: Dict[str, ipxact.Port] = {}  # top-level port name -> internal port it copies
     for abstraction_type in abstraction_types:
         abstraction_type.view_refs = []  # they name views of the internal component
         for port_map in abstraction_type.port_maps:
@@ -383,18 +386,17 @@ def _exposed(top: BusInterfaceRef, internal: BusInterfaceRef, where: str) -> Tup
                     f"{where}: {_path(internal)} maps logical port {port_map.logical_port!r} to part of "
                     f"port {port_map.physical_port!r}, which cannot be copied to a top-level port"
                 )
-            name = f"{top.name}_{port_map.logical_port}"
-            source = sources.setdefault(name, port_map.physical_port)
-            if source != port_map.physical_port:
+            source = _find(internal_ports, port_map.physical_port, repr(_instance(internal)), "port")
+            direction = source.wire.direction if source.wire is not None else None
+            name = f"{top.name}_{port_map.logical_port.lower()}{_DIRECTION_SUFFIX.get(direction, '')}"
+            previous = sources.setdefault(name, source)
+            if previous.name != source.name:
                 raise ValueError(
                     f"{where}: {_path(internal)} maps logical port {port_map.logical_port!r} to both "
-                    f"{source!r} and {port_map.physical_port!r}"
+                    f"{previous.name!r} and {source.name!r}"
                 )
             port_map.physical_port = name
-    ports = [
-        replace(copy.deepcopy(_find(internal_ports, source, repr(_instance(internal)), "port")), name=name)
-        for name, source in sources.items()
-    ]
+    ports = [replace(copy.deepcopy(source), name=name) for name, source in sources.items()]
     return abstraction_types, ports
 
 

@@ -87,7 +87,8 @@ In short:
 - `add_port(direction, name, width=None)` adds a top-level port, and
   `add_bus(name, bus_type, mode)` a top-level bus interface. `connect()` and `connect_bus()`
   connect them to the instances, or `connect=` does it right away. A top-level bus interface
-  gets its ports from the internal interface it connects to, named `<bus>_<logical port>`.
+  gets its ports from the internal interface it connects to, named
+  `<bus>_<lowercased logical port>_<suffix>`.
 - `connect_clk(source)` and `connect_rst(source)` connect a clock or a reset to every
   instance `in` port with the `isClock` or `isReset` qualifier that nothing drives yet. A
   top-level source gets the qualifier too.

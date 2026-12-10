@@ -282,10 +282,11 @@ A top-level interface is connected only once.
 
 A top-level interface takes its ports from the internal interface it connects to: the
 abstraction types and port maps are copied, and each mapped port becomes a top-level port
-named `<interface>_<logical port>`, a copy of the internal one (same direction, same
-width). `ext_if` connected to an interface mapping the logical ports `CLK` and `DATA`
-gives the top-level ports `ext_if_CLK` and `ext_if_DATA`. A name already taken by another
-top-level port raises `ValueError`.
+named `<interface>_<logical port in lowercase>`, followed by `_i`, `_o` or `_io` for an
+`in`, `out` or `inout` wire port, a copy of the internal one (same direction, same width).
+`ext_if` connected to a target interface mapping the logical ports `CLK` and `DATA` to
+`in` ports gives the top-level ports `ext_if_clk_i` and `ext_if_data_i`. A name already
+taken by another top-level port raises `ValueError`.
 
 ### `connect_clk(source) -> list[PortRef]` and `connect_rst(source) -> list[PortRef]`
 

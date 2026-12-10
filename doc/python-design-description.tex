@@ -389,10 +389,12 @@ connected only once.
 
 A top-level interface takes its ports from the internal interface it connects to: the
 abstraction types and port maps are copied, and each mapped port becomes a top-level port
-named \code{<interface>\_<logical port>}, a copy of the internal one (same direction, same
-width). \code{ext\_if} connected to an interface mapping the logical ports \code{CLK} and
-\code{DATA} gives the top-level ports \code{ext\_if\_CLK} and \code{ext\_if\_DATA}. A name
-already taken by another top-level port raises \code{ValueError}.
+named \code{<interface>\_<logical port in lowercase>}, followed by \code{\_i}, \code{\_o} or
+\code{\_io} for an \code{in}, \code{out} or \code{inout} wire port, a copy of the internal one
+(same direction, same width). \code{ext\_if} connected to a target interface mapping the
+logical ports \code{CLK} and \code{DATA} to \code{in} ports gives the top-level ports
+\code{ext\_if\_clk\_i} and \code{ext\_if\_data\_i}. A name already taken by another top-level
+port raises \code{ValueError}.
 
 \subsection{\texttt{connect\_clk(source) -> list[PortRef]} and \texttt{connect\_rst(source) -> list[PortRef]}}
 

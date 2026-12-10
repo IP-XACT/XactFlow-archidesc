@@ -230,13 +230,15 @@ def test_connect_bus_adds_a_hier_interface_and_its_ports(design, ip, mode, inter
     [bus] = component.bus_interfaces
     [abstraction_type] = bus.abstraction_types
     assert str(abstraction_type.abstraction_ref.vlnv) == "example.org:bus:simplebus_rtl:1.0"
+    # Named <bus>_<logical port in lowercase>, with the suffix of their direction.
+    suffix = {"in": "_i", "out": "_o"}[direction]
     assert [(m.logical_port, m.physical_port) for m in abstraction_type.port_maps] == [
-        ("CLK", "ext_if_CLK"),
-        ("DATA", "ext_if_DATA"),
+        ("CLK", f"ext_if_clk{suffix}"),
+        ("DATA", f"ext_if_data{suffix}"),
     ]
     assert [(p.name, p.wire.direction.value) for p in component.model.ports] == [
-        ("ext_if_CLK", direction),
-        ("ext_if_DATA", direction),
+        (f"ext_if_clk{suffix}", direction),
+        (f"ext_if_data{suffix}", direction),
     ]
 
 
@@ -248,7 +250,7 @@ def test_connect_bus_adds_a_hier_interface_and_its_ports(design, ip, mode, inter
         (lambda design, ext, ip: design.connect_bus(ext, design.add_bus("ext2", SIMPLEBUS, "target")), "cannot connect two top-level bus interfaces"),
         (lambda design, ext, ip: design.connect_bus(ext, ip["ic"].bus("m0"), base_addr=0), "base_addr and size need a connection between two instances"),
         (lambda design, ext, ip: [design.connect_bus(ext, ip["ic"].bus(bus)) for bus in ("m0", "m1")], "ext_if is already used by ext_if_to_ic"),
-        (lambda design, ext, ip: [design.add_port("in", "ext_if_CLK"), design.connect_bus(ext, ip["cpu"])], "top-level port 'ext_if_CLK' already exists, added by add_port"),
+        (lambda design, ext, ip: [design.add_port("in", "ext_if_clk_o"), design.connect_bus(ext, ip["cpu"])], "top-level port 'ext_if_clk_o' already exists, added by add_port"),
     ],
 )
 def test_connect_bus_rejects_a_bad_top_level_connection(design, ip, connect, message):
@@ -259,13 +261,13 @@ def test_connect_bus_rejects_a_bad_top_level_connection(design, ip, connect, mes
 
 
 def test_a_rejected_connection_adds_no_top_level_port(design, ip):
-    design.add_port("in", "ext_if_DATA")
+    design.add_port("in", "ext_if_data_o")
     ext = design.add_bus("ext_if", SIMPLEBUS, "initiator")
 
-    with pytest.raises(ValueError, match="'ext_if_DATA' already exists"):
+    with pytest.raises(ValueError, match="'ext_if_data_o' already exists"):
         design.connect_bus(ext, ip["cpu"])
 
-    assert [p.name for p in design.build_component().model.ports] == ["ext_if_DATA"]
+    assert [p.name for p in design.build_component().model.ports] == ["ext_if_data_o"]
     assert design.build_component().bus_interfaces[0].abstraction_types == []
 
 
