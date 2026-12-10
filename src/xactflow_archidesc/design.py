@@ -48,7 +48,7 @@ _INSIDE_DIRECTION = {
 _TOP_DIRECTIONS = (_Direction.IN, _Direction.OUT, _Direction.INOUT)
 
 # The suffix of a top-level bus port name, from the direction of the wire port it copies.
-_DIRECTION_SUFFIX = {_Direction.IN: "_i", _Direction.OUT: "_o", _Direction.INOUT: "_io"}
+_DIRECTION_SUFFIX: Dict[Optional[_Direction], str] = {_Direction.IN: "_i", _Direction.OUT: "_o", _Direction.INOUT: "_io"}
 
 _QUALIFIERS = {
     "connect_clk": ("is_clock", "isClock", lambda: True),
