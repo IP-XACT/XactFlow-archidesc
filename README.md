@@ -88,7 +88,10 @@ In short:
   `add_bus(name, bus_type, mode)` a top-level bus interface. `connect()` and `connect_bus()`
   connect them to the instances, or `connect=` does it right away. A top-level bus interface
   gets its ports from the internal interface it connects to, named
-  `<bus>_<lowercased logical port>_<suffix>`.
+  `<bus>_<lowercased logical port>_<suffix>`. A top-level port is a wire port of `width` bits,
+  or, when `connect=` is a structured port (a SystemVerilog struct), a copy of that port with
+  the same type, packed dimensions and subPorts. Its direction must then be the struct's, and
+  no `width` is given.
 - `connect_clk(source)` and `connect_rst(source)` connect a clock or a reset to every
   instance `in` port with the `isClock` or `isReset` qualifier that nothing drives yet. A
   top-level source gets the qualifier too.
@@ -214,7 +217,10 @@ importer takes no options.
   the reset ports it connects are considered active at the same level.
 - A top-level bus interface copies whole internal ports. A port map onto part of a port (a
   `partSelect` or sub-port) is refused, and a copied port keeps its width as written, even
-  when it refers to a parameter of the internal component.
+  when it refers to a parameter of the internal component. The same goes for a structured
+  port copied by `add_port`: its vectors and subPorts are kept as written.
+- `connect` joins whole ports only: it cannot reach one subPort of a structured port
+  (`subPortReference`).
 - A design describes one level only. Hierarchical designs, a real address mapping (instead of
   the `addressMapping` placeholder) and protocol bridges are not handled yet, see the open
   questions at the end of [the format description](doc/python-design-description.md).

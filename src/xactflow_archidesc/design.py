@@ -356,6 +356,22 @@ def _vectors(width: object, what: str) -> List[ipxact.Vector]:
     return [ipxact.Vector(left=ipxact.Expression(str(width - 1)), right=ipxact.Expression("0"))]
 
 
+def _top_port(name: str, direction: ipxact.Direction, width: object, connect: object, where: str) -> ipxact.Port:
+    """The port add_port() adds: a wire port of width bits, or, for a structured connect, a copy
+    of it renamed, in the same direction and with no width."""
+    if not isinstance(connect, PortRef) or connect.port.structured is None:
+        return ipxact.Port(name=name, wire=ipxact.WirePort(direction=direction, vectors=_vectors(width, f"{where}: width")))
+    structured = connect.port.structured
+    if width is not None:
+        raise ValueError(f"{where}: width cannot be given with structured port {_path(connect)}, its type gives its size")
+    if structured.direction != direction:
+        found = structured.direction.value if structured.direction is not None else None
+        raise ValueError(
+            f"{where}: direction must be that of structured port {_path(connect)}, {found!r}, got: {direction.value!r}"
+        )
+    return replace(copy.deepcopy(connect.port), name=name)
+
+
 def _mode_element(mode: ipxact.InterfaceMode, group: object, where: str) -> Tuple[str, object]:
     """The BusInterface field add_bus() sets for mode, and its value. A system mode needs its
     group, no other one."""
@@ -524,16 +540,11 @@ class Design:
     def add_port(
         self, direction: str, name: str, width: Optional[int] = None, *, connect: Optional[PortRef] = None
     ) -> PortRef:
-        """Add one top-level wire port, and connect it to connect if given."""
+        """Add one top-level port, and connect it to connect if given.
+        """
         where = f"add_port({name!r})"
         self._check_new_port_name(_check_name(name, "add_port(): name"), where)
-        port = ipxact.Port(
-            name=name,
-            wire=ipxact.WirePort(
-                direction=_choice(direction, _TOP_DIRECTIONS, f"{where}: direction"),
-                vectors=_vectors(width, f"{where}: width"),
-            ),
-        )
+        port = _top_port(name, _choice(direction, _TOP_DIRECTIONS, f"{where}: direction"), width, connect, where)
         self._ports[name] = (port, "add_port()")
         ref = PortRef(None, name, port)
         if connect is not None:

@@ -1,5 +1,6 @@
 """The top-level ports and bus interfaces of the component containing the design."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,7 @@ from xactflow_archidesc import Design
 
 LIBRARY = Path(__file__).parent / "fixtures" / "library"
 SIMPLEBUS = "example.org:bus:simplebus:1.0"
+STRUCT_IP = "example.org:ip:struct_ip:1.0"
 
 
 @pytest.fixture
@@ -159,6 +161,34 @@ def test_a_top_level_output_is_driven_once(design, ip):
         design.connect(ip["debug"].debug_req_o, out)
 
 
+@pytest.mark.parametrize("direction, internal", [("out", "req_o"), ("in", "rsp_i"), ("out", "reqs_o")])
+def test_add_port_copies_the_structured_port_it_connects(design, direction, internal):
+    core = design.add_ip("core", STRUCT_IP)
+    design.add_port(direction, "p", connect=core.port(internal))
+
+    [port] = design.build_component().model.ports
+    assert port == replace(core.port(internal).port, name="p")  # same type, vectors and subPorts
+    assert port.structured is not core.port(internal).port.structured
+    [connection] = design.build().ad_hoc_connections
+    assert [(r.component_instance_ref, r.port_ref) for r in connection.internal_port_references] == [("core", internal)]
+    assert [r.port_ref for r in connection.external_port_references] == ["p"]
+
+
+@pytest.mark.parametrize(
+    "direction, width, internal, message",
+    [
+        ("in", None, "req_o", "direction must be that of structured port core.req_o, 'out', got: 'in'"),
+        ("inout", None, "rsp_i", "direction must be that of structured port core.rsp_i, 'in', got: 'inout'"),
+        ("out", 8, "reqs_o", "width cannot be given with structured port core.reqs_o"),
+    ],
+)
+def test_add_port_rejects_a_bad_structured_port(design, direction, width, internal, message):
+    core = design.add_ip("core", STRUCT_IP)
+
+    with pytest.raises(ValueError, match=message):
+        design.add_port(direction, "p", width, connect=core.port(internal))
+
+
 # Bus interfaces
 
 
@@ -279,6 +309,7 @@ def test_the_design_links_against_the_component_containing_it():
     design.connect_bus(cpu, ic)
     design.add_bus("ext_if", SIMPLEBUS, "initiator", connect=ic.bus("m0"))
     design.add_port("in", "debug_req_i", connect=cpu.debug_req_i)
+    design.add_port("out", "reqs_o", connect=design.add_ip("core", STRUCT_IP).reqs_o)
     library.add(design.build_component())
     library.add(design.build())
 
@@ -287,4 +318,4 @@ def test_the_design_links_against_the_component_containing_it():
     assert linked.diagnostics == []
     assert linked.component.vlnv == design.component_vlnv
     assert [h.bus_interface.name for i in linked.interconnections for h in i.hier_interfaces] == ["ext_if"]
-    assert [r.port.name for refs in linked.ad_hoc_external_ports.values() for r in refs] == ["debug_req_i"]
+    assert [r.port.name for refs in linked.ad_hoc_external_ports.values() for r in refs] == ["debug_req_i", "reqs_o"]
