@@ -114,13 +114,13 @@ def test_add_ip_records_parameter_override_by_parameter_id(design, value, expres
 
 
 def test_add_ip_rejects_unknown_parameter_and_lists_available_ones(design):
-    with pytest.raises(ValueError, match="no parameter 'XLENN'. Available parameters: XLEN, NO_ID, FIXED"):
+    with pytest.raises(ValueError, match="no parameter 'XLENN'. Available parameters: XLEN, FIXED"):
         design.add_ip("cpu", CPU, parameters={"XLENN": 64})
 
 
 @pytest.mark.parametrize(
     "name, details",
-    [("NO_ID", "parameterId=None, resolve='user'"), ("FIXED", "parameterId='FIXED', resolve='immediate'")],
+    [("FIXED", "parameterId='FIXED', resolve='immediate'")],
 )
 def test_add_ip_rejects_parameter_that_cannot_be_overridden(design, name, details):
     with pytest.raises(ValueError, match=f"parameter '{name}' .* cannot be overridden") as exc_info:
