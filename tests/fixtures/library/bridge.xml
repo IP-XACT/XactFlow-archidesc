@@ -60,6 +60,11 @@
   </ipxact:busInterfaces>
 
   <ipxact:model>
+    <ipxact:views>
+      <ipxact:view>
+        <ipxact:name>rtl</ipxact:name>
+      </ipxact:view>
+    </ipxact:views>
     <ipxact:ports>
       <ipxact:port>
         <ipxact:name>tlm_req</ipxact:name>

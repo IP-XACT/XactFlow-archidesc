@@ -9,6 +9,11 @@
   <ipxact:version>1.0</ipxact:version>
 
   <ipxact:model>
+    <ipxact:views>
+      <ipxact:view>
+        <ipxact:name>rtl</ipxact:name>
+      </ipxact:view>
+    </ipxact:views>
     <ipxact:ports>
       <ipxact:port>
         <ipxact:name>clk_i</ipxact:name>

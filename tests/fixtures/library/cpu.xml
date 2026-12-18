@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- NO_ID has no parameterId and FIXED has the default resolve="immediate", so neither can be overridden. -->
+<!-- FIXED has the default resolve="immediate", so it cannot be overridden. -->
 <ipxact:component xmlns:ipxact="http://www.accellera.org/XMLSchema/IPXACT/1685-2022">
   <ipxact:vendor>example.org</ipxact:vendor>
   <ipxact:library>ip</ipxact:library>
@@ -38,6 +38,11 @@
   </ipxact:busInterfaces>
 
   <ipxact:model>
+    <ipxact:views>
+      <ipxact:view>
+        <ipxact:name>rtl</ipxact:name>
+      </ipxact:view>
+    </ipxact:views>
     <ipxact:ports>
       <ipxact:port>
         <ipxact:name>bus_clk</ipxact:name>
@@ -76,10 +81,6 @@
     <ipxact:parameter parameterId="XLEN" resolve="user">
       <ipxact:name>XLEN</ipxact:name>
       <ipxact:value>32</ipxact:value>
-    </ipxact:parameter>
-    <ipxact:parameter resolve="user">
-      <ipxact:name>NO_ID</ipxact:name>
-      <ipxact:value>0</ipxact:value>
     </ipxact:parameter>
     <ipxact:parameter parameterId="FIXED">
       <ipxact:name>FIXED</ipxact:name>

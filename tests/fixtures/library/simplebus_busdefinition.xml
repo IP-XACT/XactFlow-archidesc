@@ -9,4 +9,7 @@
   <ipxact:isAddressable>true</ipxact:isAddressable>
   <ipxact:maxInitiators>1</ipxact:maxInitiators>
   <ipxact:maxTargets>1</ipxact:maxTargets>
+  <ipxact:systemGroupNames>
+    <ipxact:systemGroupName>g</ipxact:systemGroupName>
+  </ipxact:systemGroupNames>
 </ipxact:busDefinition>
